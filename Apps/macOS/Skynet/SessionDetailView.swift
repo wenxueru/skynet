@@ -2,6 +2,11 @@ import AppKit
 import SkynetCore
 import SwiftUI
 
+enum SessionColumn {
+    static let width: CGFloat = 760
+    static let inset: CGFloat = 28
+}
+
 struct SessionDetailView: View {
     @Bindable var model: AppModel
     @State private var draft = ""
@@ -21,17 +26,17 @@ struct SessionDetailView: View {
     private struct OutlineEntry: Identifiable {
         let id: String
         let title: String
-        let createdAt: Date
+        let createdAt: Date?
     }
 
     var body: some View {
         SessionComposerView(model: model, draft: $draft) {
             header
-            Divider()
             SessionTranscriptView(model: model, outlineJump: outlineJump) { quote in
                 draft += (draft.isEmpty ? "" : "\n\n") + quote + "\n\n"
             }
         }
+        .background(Color(nsColor: .windowBackgroundColor))
         .background { sidePanelShortcuts }
         .onAppear {
             title = model.selectedSession?.title ?? "New session"
@@ -85,33 +90,50 @@ struct SessionDetailView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 7) {
             if let session = model.selectedSession {
                 ProviderIcon(providerID: session.providerID, isRunning: session.status == .running)
+                    .padding(6)
+                    .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 8))
             }
-            if isEditingTitle {
-                TextField("Session name", text: $title)
-                    .textFieldStyle(.plain)
-                    .font(.headline)
-                    .focused($isTitleFocused)
-                    .onSubmit { finishTitleEditing(saveChanges: true) }
-                    .onExitCommand { finishTitleEditing(saveChanges: false) }
-            } else {
-                Button {
-                    isEditingTitle = true
-                    isTitleFocused = true
-                } label: {
-                    Text(title)
-                        .font(.headline)
+            VStack(alignment: .leading, spacing: 3) {
+                if isEditingTitle {
+                    TextField("Session name", text: $title)
+                        .textFieldStyle(.plain)
+                        .focused($isTitleFocused)
+                        .onSubmit { finishTitleEditing(saveChanges: true) }
+                        .onExitCommand { finishTitleEditing(saveChanges: false) }
+                } else {
+                    Button {
+                        isEditingTitle = true
+                        isTitleFocused = true
+                    } label: {
+                        Text(title)
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(.plain)
+                    .focusEffectDisabled()
+                    .help("Rename session")
+                    .accessibilityLabel("Rename session")
+                    .accessibilityValue(title)
+                }
+                HStack(spacing: 5) {
+                    if let project = model.selectedProject {
+                        Text(project.name)
+                            .lineLimit(1)
+                            .help(project.rootPath ?? project.name)
+                        Text("·").accessibilityHidden(true)
+                    }
+                    Label(sessionMachineName, systemImage: sessionIsRemote ? "server.rack" : "laptopcomputer")
                         .lineLimit(1)
                 }
-                .buttonStyle(.plain)
-                .focusEffectDisabled()
-                .help("Rename session")
-                .accessibilityLabel("Rename session")
-                .accessibilityValue(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
             }
-            Spacer(minLength: 0)
+            .font(.system(size: 15, weight: .semibold))
+            .padding(.leading, 3)
+            .frame(maxWidth: .infinity, alignment: .leading)
+
             if model.isSelectedSessionRunning {
                 ProgressView().controlSize(.small)
                     .accessibilityLabel("Session is working")
@@ -165,9 +187,11 @@ struct SessionDetailView: View {
                                 } label: {
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(entry.title).lineLimit(2)
-                                        Text(entry.createdAt, style: .date)
-                                            .font(.caption2)
-                                            .foregroundStyle(.tertiary)
+                                        if let createdAt = entry.createdAt {
+                                            Text(createdAt, style: .date)
+                                                .font(.caption2)
+                                                .foregroundStyle(.tertiary)
+                                        }
                                     }
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(7)
@@ -183,7 +207,7 @@ struct SessionDetailView: View {
         }
         .padding(.horizontal, 20)
         .frame(maxWidth: .infinity)
-        .frame(height: 48)
+        .frame(height: 53)
         .background {
             Color.clear
                 .contentShape(Rectangle())
@@ -191,6 +215,19 @@ struct SessionDetailView: View {
                     (NSApp.keyWindow ?? NSApp.mainWindow)?.performZoom(nil)
                 }
         }
+        .overlay(alignment: .bottom) {
+            Divider().opacity(0.7)
+        }
+    }
+
+    private var sessionIsRemote: Bool {
+        model.selectedSession?.backendID?.rawValue.hasPrefix("ssh:") == true
+    }
+
+    private var sessionMachineName: String {
+        guard let backend = model.selectedSession?.backendID, sessionIsRemote else { return "This Mac" }
+        return model.machines.first { $0.id == backend }?.name
+            ?? String(backend.rawValue.dropFirst("ssh:".count))
     }
 
     private var environmentPanel: some View {
@@ -369,7 +406,8 @@ struct SessionDetailView: View {
                   message.origin == .user else { return nil }
             let text = message.plainText.trimmingCharacters(in: .whitespacesAndNewlines)
             let title = text.isEmpty ? "Image" : String(text.prefix(140))
-            return OutlineEntry(id: id, title: title, createdAt: message.createdAt)
+            return OutlineEntry(id: id, title: title,
+                                createdAt: message.timestampIsApproximate == true ? nil : message.createdAt)
         }
         let query = outlineQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         return query.isEmpty ? entries : entries.filter {

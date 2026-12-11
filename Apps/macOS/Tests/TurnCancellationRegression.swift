@@ -21,9 +21,12 @@ final class AppModel {
     var selectedSessionID: SessionID?
     var providers = AgentProviderDescriptor.builtIns
     var sessions: [SessionRecord] = []
+    var pendingSessionChanges: Set<SessionID> = []
     var pendingAttachments: [ImageAttachment] = []
     var isRunning = false
     var activeTurnSessionID: SessionID?
+    var transcriptWaitingForTurn: SessionID?
+    var refreshedTranscripts: [SessionID] = []
     var workingSince: Date?
     var errorMessage: String?
     var activeSession: AgentSession?
@@ -71,6 +74,7 @@ final class AppModel {
         onDispatch?(entry)
     }
     func sendNextQueued(for id: SessionID) { nextQueueCount += 1 }
+    func loadTranscript(for id: SessionID, preservePagination: Bool) { refreshedTranscripts.append(id) }
     func replace(_ record: SessionRecord) { selectedSession = record }
     func apply(_ event: AgentEvent, sessionID: SessionID) {
         if case .subagentStatusReported(let report) = event { activityReports.append(report) }
@@ -170,6 +174,24 @@ enum TurnCancellationRegression {
               "successful actual queued send persists only its own image and consumes exactly one entry")
         check(!delivered.isRunning && delivered.pendingAttachments.map(\.id) == [draftImage.id],
               "successful queued completion leaves the independent composer image intact")
+
+        for staysSelected in [true, false] {
+            let resumed = SessionRecord(projectID: ProjectID(), providerID: .antigravity,
+                                        workingDirectory: "/tmp", providerResumeToken: "fixture-history")
+            let acpBackend = ScriptedExecutionBackend(scripts: [.init(stdoutLines: [
+                #"{"id":0,"result":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"resume":{}}}}}"#,
+                #"{"id":1,"result":{}}"#,
+                #"{"id":3,"result":{"stopReason":"end_turn"}}"#,
+            ])])
+            let replay = AppModel(store: store, record: resumed, backend: acpBackend)
+            replay.send("fixture continuation")
+            replay.transcriptWaitingForTurn = resumed.id
+            if !staysSelected { replay.selectedSessionID = SessionID() }
+            await replay.streamTask?.value
+            check(acpBackend.launchedRequests.count == 1 && replay.transcriptWaitingForTurn == nil
+                      && replay.refreshedTranscripts == (staysSelected ? [resumed.id] : []),
+                  "deferred ACP replay refreshes only a still-selected session after completion")
+        }
 
         let model = AppModel(store: store, record: record, backend: backend)
         let attachment = ImageAttachment(data: Data([1, 2, 3]), mediaType: "image/png")

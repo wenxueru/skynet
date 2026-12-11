@@ -20,6 +20,8 @@ struct MachineSessionSnapshot: Sendable {
 }
 
 enum MacSessionDiscovery {
+    typealias MachineStatus = (machine: DiscoveredMachine, error: String?)
+
     /// Reconstructs the machine list from locally cached records and SSH
     /// configuration without contacting any remote host.
     static func cachedMachines(
@@ -45,59 +47,80 @@ enum MacSessionDiscovery {
         }
     }
 
-    static func discover(excluding disabledMachineIDs: Set<BackendID> = []) async -> [MachineSessionSnapshot] {
+    /// Publishes session batches as providers finish. The return value is the
+    /// machine inventory and conventional SSH diagnostics for this refresh.
+    static func discover(
+        excluding disabledMachineIDs: Set<BackendID> = [],
+        antigravityProvider: AgentProviderDescriptor = .antigravity,
+        didDiscover: @escaping @MainActor @Sendable (MachineSessionSnapshot) -> Void
+    ) async -> [MachineStatus] {
         let home = FileManager.default.homeDirectoryForCurrentUser
-        let localSessions: [DiscoveredSession]
-        if disabledMachineIDs.contains(DiscoveredMachine.local.id) {
-            localSessions = []
-        } else {
-            localSessions = await Task.detached {
-                SessionHistoryDiscovery.discover(homeDirectory: home)
-            }.value
+        let machines: [DiscoveredMachine] = [.local] + SSHConfigLoader.hosts(homeDirectory: home).map {
+            DiscoveredMachine(id: $0.id, name: $0.displayName, sshAlias: $0.alias)
         }
-        let hosts = SSHConfigLoader.hosts(homeDirectory: home)
+        async let antigravity: Void = discoverAntigravity(
+            on: machines, excluding: disabledMachineIDs, provider: antigravityProvider, didDiscover: didDiscover
+        )
 
-        var snapshots = [
-            MachineSessionSnapshot(
-                machine: .local,
-                sessions: localSessions,
-                error: nil
-            )
-        ]
+        var statuses: [MachineStatus] = []
         await withTaskGroup(of: MachineSessionSnapshot.self) { group in
-            for host in hosts {
+            for machine in machines {
                 group.addTask {
-                    let machine = DiscoveredMachine(
-                        id: host.id,
-                        name: host.displayName,
-                        sshAlias: host.alias
-                    )
-                    guard !disabledMachineIDs.contains(machine.id) else {
+                    guard !Task.isCancelled, !disabledMachineIDs.contains(machine.id) else {
                         return MachineSessionSnapshot(machine: machine, sessions: [], error: nil)
+                    }
+                    guard let alias = machine.sshAlias else {
+                        return MachineSessionSnapshot(
+                            machine: machine, sessions: SessionHistoryDiscovery.discover(homeDirectory: home), error: nil
+                        )
                     }
                     do {
                         return MachineSessionSnapshot(
-                            machine: machine,
-                            sessions: try await RemoteSessionDiscovery.discover(host: host.alias),
+                            machine: machine, sessions: try await RemoteSessionDiscovery.discover(host: alias),
                             error: nil
                         )
                     } catch {
-                        return MachineSessionSnapshot(
-                            machine: machine,
-                            sessions: [],
-                            error: error.localizedDescription
-                        )
+                        return MachineSessionSnapshot(machine: machine, sessions: [], error: error.localizedDescription)
                     }
                 }
             }
             for await snapshot in group {
-                snapshots.append(snapshot)
+                guard !Task.isCancelled else { break }
+                statuses.append((machine: snapshot.machine, error: snapshot.error))
+                if !disabledMachineIDs.contains(snapshot.machine.id) {
+                    await didDiscover(snapshot)
+                }
             }
         }
-        return snapshots.sorted {
+        await antigravity
+        return statuses.sorted {
             if $0.machine.id == DiscoveredMachine.local.id { return true }
             if $1.machine.id == DiscoveredMachine.local.id { return false }
             return $0.machine.name.localizedStandardCompare($1.machine.name) == .orderedAscending
+        }
+    }
+
+    private static func discoverAntigravity(
+        on machines: [DiscoveredMachine], excluding disabled: Set<BackendID>,
+        provider: AgentProviderDescriptor,
+        didDiscover: @escaping @MainActor @Sendable (MachineSessionSnapshot) -> Void
+    ) async {
+        await withTaskGroup(of: MachineSessionSnapshot?.self) { group in
+            for machine in machines where !disabled.contains(machine.id) {
+                group.addTask {
+                    guard !Task.isCancelled else { return nil }
+                    let backend: any ExecutionBackend = machine.sshAlias.map { SSHBackend(host: $0) as any ExecutionBackend }
+                        ?? LocalProcessBackend()
+                    // SSH and the other providers can be healthy without agy or a Google login.
+                    guard let sessions = try? await AntigravityACP.list(on: backend, provider: provider),
+                          !sessions.isEmpty else { return nil }
+                    return MachineSessionSnapshot(machine: machine, sessions: sessions, error: nil)
+                }
+            }
+            for await snapshot in group {
+                guard !Task.isCancelled else { break }
+                if let snapshot { await didDiscover(snapshot) }
+            }
         }
     }
 }
@@ -199,13 +222,13 @@ enum RemoteSessionDiscovery {
         let totalUsage: TokenUsage?
     }
 
-    static func discover(host: String) async throws -> [DiscoveredSession] {
-        try await Task.detached {
-            let process = Process()
-            let stdout = Pipe()
-            let stderr = Pipe()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
-            process.arguments = [
+    static func discover(
+        host: String, launcher: any ExecutionBackend = LocalProcessBackend()
+    ) async throws -> [DiscoveredSession] {
+        try Task.checkCancellation()
+        let process = try await launcher.launch(ExecutionRequest(
+            executable: "/usr/bin/ssh",
+            arguments: [
                 "-oBatchMode=yes",
                 "-oConnectTimeout=3",
                 "-oConnectionAttempts=1",
@@ -214,58 +237,74 @@ enum RemoteSessionDiscovery {
                 "--",
                 host,
                 "python3 -c \(SSHBackend.shellQuote(remoteScript))",
-            ]
-            process.standardOutput = stdout
-            process.standardError = stderr
-            try process.run()
-            let diagnostics = ProcessDiagnosticsReader(handle: stderr.fileHandleForReading)
-            defer {
-                if process.isRunning {
-                    process.terminate()
-                    process.waitUntilExit()
+            ],
+            stdinMode: .closed,
+            label: "session-discovery"
+        ))
+        return try await withTaskCancellationHandler {
+            do {
+                async let stderr = collectDiagnostics(from: process.stderrLines)
+                let decoder = JSONDecoder()
+                var sessions = [DiscoveredSession]()
+                for try await line in process.stdoutLines {
+                    try Task.checkCancellation()
+                    guard let wire = try? decoder.decode(WireSession.self, from: Data(line.utf8)),
+                          let providerID = providerID(wire.provider) else { continue }
+                    sessions.append(discoveredSession(wire, providerID: providerID))
                 }
-                _ = try? diagnostics.finish()
-            }
-            let output = stdout.fileHandleForReading.readDataToEndOfFile()
-            let errorData = try diagnostics.finish()
-            process.waitUntilExit()
-            guard process.terminationStatus == 0 else {
-                throw SkynetError.executionFailed(
-                    reason: SSHBackend.failureReason(
-                        operation: "Remote session discovery on \(host)",
-                        exitCode: process.terminationStatus,
-                        stderr: String(decoding: errorData, as: UTF8.self)
-                    )
-                )
-            }
-            let lines = String(decoding: output, as: UTF8.self).split(separator: "\n")
-            return lines.compactMap { line in
-                guard let wire = try? JSONDecoder().decode(WireSession.self, from: Data(line.utf8)),
-                      let providerID = providerID(wire.provider) else { return nil }
-                let messages = wire.messages.compactMap { item -> Message? in
-                    guard !item.text.isEmpty else { return nil }
-                    return Message(
-                        origin: item.role == "user" ? .user : .agent,
-                        content: [.text(item.text)],
-                        createdAt: date(item.timestamp) ?? Date(),
-                        modelID: item.role == "assistant" ? wire.model.map { ModelID($0) } : nil,
-                        providerID: providerID
-                    )
+                let exitCode = try await process.waitUntilExit()
+                let diagnostics = try await stderr
+                try Task.checkCancellation()
+                guard exitCode == 0 else {
+                    throw SkynetError.executionFailed(reason: SSHBackend.failureReason(
+                        operation: "Remote session discovery on \(host)", exitCode: exitCode,
+                        stderr: diagnostics
+                    ))
                 }
-                let fallbackDate = Date()
-                return DiscoveredSession(
-                    providerID: providerID,
-                    providerSessionID: wire.id,
-                    title: wire.title,
-                    workingDirectory: wire.cwd,
-                    modelID: wire.model.map { ModelID($0) },
-                    createdAt: date(wire.createdAt) ?? messages.first?.createdAt ?? fallbackDate,
-                    updatedAt: date(wire.updatedAt) ?? messages.last?.createdAt ?? fallbackDate,
-                    messages: messages,
-                    totalUsage: wire.totalUsage ?? TokenUsage()
-                )
+                return sessions
+            } catch {
+                await process.terminate()
+                throw error
             }
-        }.value
+        } onCancel: {
+            Task { await process.terminate() }
+        }
+    }
+
+    private static func discoveredSession(_ wire: WireSession, providerID: ProviderID) -> DiscoveredSession {
+        let modelID = wire.model.map { ModelID($0) }
+        let messages = wire.messages.compactMap { item -> Message? in
+            guard !item.text.isEmpty else { return nil }
+            return Message(
+                origin: item.role == "user" ? .user : .agent,
+                content: [.text(item.text)],
+                createdAt: date(item.timestamp) ?? Date(),
+                modelID: item.role == "assistant" ? modelID : nil,
+                providerID: providerID
+            )
+        }
+        let fallbackDate = Date()
+        return DiscoveredSession(
+            providerID: providerID,
+            providerSessionID: wire.id,
+            title: wire.title,
+            workingDirectory: wire.cwd,
+            modelID: modelID,
+            createdAt: date(wire.createdAt) ?? messages.first?.createdAt ?? fallbackDate,
+            updatedAt: date(wire.updatedAt) ?? messages.last?.createdAt ?? fallbackDate,
+            messages: messages,
+            totalUsage: wire.totalUsage ?? TokenUsage()
+        )
+    }
+
+    private static func collectDiagnostics(
+        from lines: AsyncThrowingStream<String, Error>
+    ) async throws -> String {
+        var diagnostics = ""
+        for try await line in lines {
+            diagnostics += line + "\n"
+        }
+        return diagnostics
     }
 
     static func transcriptPage(
@@ -588,9 +627,31 @@ enum SessionTranscriptDiscovery {
 
     static func transcriptPage(
         for record: SessionRecord,
-        before cursor: Int64? = nil
+        before cursor: Int64? = nil,
+        antigravityProvider: AgentProviderDescriptor = .antigravity
     ) async throws -> SessionTranscriptPage? {
-        guard let backendID = record.backendID?.rawValue else { return nil }
+        let backendID = record.backendID?.rawValue ?? DiscoveredMachine.local.id.rawValue
+        if record.providerID == .antigravity {
+            guard cursor == nil, let token = record.providerResumeToken,
+                  let cwd = record.workingDirectory else { return nil }
+            let backend: any ExecutionBackend
+            if backendID == DiscoveredMachine.local.id.rawValue {
+                backend = LocalProcessBackend()
+            } else if backendID.hasPrefix("ssh:") {
+                backend = SSHBackend(host: String(backendID.dropFirst("ssh:".count)))
+            } else {
+                return nil
+            }
+            let history = try await AntigravityACP.history(
+                on: backend, sessionID: token, cwd: cwd, date: record.updatedAt, provider: antigravityProvider
+            )
+            return SessionTranscriptPage(session: DiscoveredSession(
+                providerID: .antigravity, providerSessionID: token, title: record.title ?? "Antigravity",
+                workingDirectory: cwd, modelID: record.modelID, createdAt: record.createdAt,
+                updatedAt: record.updatedAt, messages: history
+            ), olderCursor: nil)
+        }
+        guard record.backendID != nil else { return nil }
         if backendID == DiscoveredMachine.local.id.rawValue {
             return try await LocalSessionTranscriptDiscovery.transcriptPage(
                 for: record, before: cursor

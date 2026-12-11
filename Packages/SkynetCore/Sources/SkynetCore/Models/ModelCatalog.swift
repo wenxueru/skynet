@@ -153,7 +153,7 @@ public struct ModelCatalog: Codable, Hashable, Sendable {
             return codexSnapshot
         case .claudeCode:
             return claudeCodeSnapshot
-        case .claudeCodeCompatible:
+        case .claudeCodeCompatible, .antigravity:
             return ModelCatalog()
         }
     }

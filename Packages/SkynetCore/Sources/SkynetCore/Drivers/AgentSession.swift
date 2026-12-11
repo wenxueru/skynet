@@ -56,10 +56,12 @@ public actor AgentSession {
     public private(set) var isRunning = false
 
     private let configuration: Configuration
-    private let adapter: any ProviderProtocolAdapter
+    private let adapter: (any ProviderProtocolAdapter)?
+    private var antigravitySessionID: String?
     /// Starts as the configured policy; `allowAlways` answers widen it for
-    /// the rest of the session.
+    /// the rest of the session for Claude-style tools.
     private var sessionPermissions: PermissionPolicy
+    private var approvedAntigravityOperations: Set<AntigravityOperation> = []
     private var currentTask: Task<Void, Never>?
     private var currentProcess: (any ExecutionProcess)?
     private var currentTurnContext: TurnContext?
@@ -74,6 +76,12 @@ public actor AgentSession {
     private var codexAppServerUsageBase = TokenUsage()
     private var persistedToolCalls: Set<ToolCallID> = []
     private var persistedToolResults: Set<ToolCallID> = []
+
+    private struct AntigravityOperation: Hashable {
+        let toolKind: String
+        let summary: String
+        let input: JSONValue
+    }
 
     public init(record: SessionRecord, configuration: Configuration) throws {
         try configuration.provider.validate()
@@ -207,6 +215,9 @@ public actor AgentSession {
     public func cancelActiveTurn() async {
         let task = currentTask
         let process = currentProcess
+        if let process, let antigravitySessionID {
+            await AntigravityACP.cancel(sessionID: antigravitySessionID, process: process)
+        }
         task?.cancel()
         await process?.terminate()
         await task?.value
@@ -223,6 +234,7 @@ public actor AgentSession {
             isRunning = false
             currentTask = nil
             currentProcess = nil
+            antigravitySessionID = nil
             continuation.finish()
         }
         do {
@@ -230,6 +242,10 @@ public actor AgentSession {
                 on: configuration.backend,
                 operation: "Running \(configuration.provider.displayName)"
             )
+            guard let adapter else {
+                try await runAntigravityTurn(turn, context: context, continuation: continuation)
+                return
+            }
             let usesCodexAppServer = configuration.provider.kind == .codex
                 && (record.codexApprovalMode == .manual || !turn.attachments.isEmpty)
             var adapterArguments = usesCodexAppServer
@@ -400,6 +416,59 @@ public actor AgentSession {
         if Task.isCancelled { await currentProcess?.terminate() }
     }
 
+    private func runAntigravityTurn(
+        _ turn: AgentTurnRequest, context: TurnContext,
+        continuation: AsyncThrowingStream<AgentEvent, Error>.Continuation
+    ) async throws {
+        guard let cwd = turn.workingDirectory, cwd.hasPrefix("/") else {
+            throw SkynetError.executionFailed(reason: "Choose an Antigravity project with an absolute working directory.")
+        }
+        try Task.checkCancellation()
+        let process = try await AntigravityACP.launch(
+            on: configuration.backend, provider: configuration.provider, cwd: cwd
+        )
+        currentProcess = process
+        let stderr = Task {
+            for try await _ in process.stderrLines {}
+        }
+        do {
+            let result = try await AntigravityACP.turn(
+                process: process, request: turn, cwd: cwd,
+                didOpen: { id in try await self.openAntigravitySession(id) },
+                delta: { continuation.yield($0) },
+                permission: { request in
+                    await self.decidePermission(request, continuation: continuation)
+                }
+            )
+            if !result.text.isEmpty {
+                let message = Message(
+                    origin: .agent, content: [.text(result.text)], createdAt: configuration.now(),
+                    modelID: record.modelID, providerID: record.providerID
+                )
+                try persistTranscriptMessage(message)
+                continuation.yield(.messageCompleted(message))
+            }
+            await process.terminate()
+            stderr.cancel()
+            await completeTurn(
+                context: context, stopReason: result.reason, finalText: result.text,
+                usage: nil, duration: nil, continuation: continuation
+            )
+        } catch {
+            await process.terminate()
+            stderr.cancel()
+            // Closing the pipes during Stop can race a read or write error.
+            try Task.checkCancellation()
+            throw error
+        }
+    }
+
+    private func openAntigravitySession(_ id: String) throws {
+        antigravitySessionID = id
+        record.providerResumeToken = id
+        try configuration.store?.saveSession(record)
+    }
+
     // MARK: - Event handling
 
     private func handleCodexAppServerLine(
@@ -537,7 +606,7 @@ public actor AgentSession {
             await noteCodexWriterConflict(continuation)
             return
         }
-        let events = adapter.parseOutputLine(line, turn: turn)
+        let events = adapter?.parseOutputLine(line, turn: turn) ?? []
         for event in events {
             if case .turnFailed(let failure) = event,
                isCodexActiveWriterConflict(stderr: failure.error.localizedDescription) {
@@ -672,47 +741,64 @@ public actor AgentSession {
         continuation: AsyncThrowingStream<AgentEvent, Error>.Continuation
     ) async {
         guard case .permissionRequested(let request) = event else { return }
-        var response: PermissionResponse
-        switch sessionPermissions.evaluate(
-            toolName: request.toolName,
-            primaryArgument: request.primaryArgument
-        ) {
-        case .allow:
-            response = PermissionResponse(requestID: request.id, decision: .allow)
-        case .deny:
-            response = PermissionResponse(
-                requestID: request.id,
-                decision: .deny,
-                reason: "Denied by the Skynet permission policy"
-            )
-        case .ask:
-            guard let responder = configuration.permissionResponder else {
-                // No one to ask: deny is the only safe answer.
-                response = PermissionResponse(
-                    requestID: request.id,
-                    decision: .deny,
-                    reason: "No permission responder is configured"
-                )
-                break
-            }
-            await configuration.notifications.handle(event, session: record)
-            continuation.yield(event)
-            let answer = await responder.decide(request)
-            if answer.decision == .allowAlways {
-                // Remember for the rest of the session.
-                sessionPermissions.rules.append(
-                    PermissionRule(effect: .allow, toolPattern: request.toolName)
-                )
-            }
-            response = answer
-        }
+        var response = await decidePermission(request, continuation: continuation)
         // Claude's allow response requires the effective tool input. A nil
         // UI/policy override means preserve the exact original, not omit it.
         if response.decision != .deny && response.updatedInput == nil {
             response.updatedInput = request.input
         }
-        if let line = adapter.permissionResponseStdin(response) {
+        if let line = adapter?.permissionResponseStdin(response) {
             try? await currentProcess?.writeToStdin(Data((line + "\n").utf8))
+        }
+    }
+
+    private func decidePermission(
+        _ request: PermissionRequest,
+        continuation: AsyncThrowingStream<AgentEvent, Error>.Continuation
+    ) async -> PermissionResponse {
+        switch sessionPermissions.evaluate(
+            toolName: request.toolName,
+            primaryArgument: request.primaryArgument
+        ) {
+        case .allow:
+            return PermissionResponse(requestID: request.id, decision: .allow)
+        case .deny:
+            return PermissionResponse(
+                requestID: request.id,
+                decision: .deny,
+                reason: "Denied by the Skynet permission policy"
+            )
+        case .ask:
+            // ACP reports broad kinds such as "execute". An approval for
+            // one command should not authorize another of the same kind.
+            let operation = adapter == nil && request.input != .null
+                ? AntigravityOperation(toolKind: request.toolName, summary: request.summary, input: request.input)
+                : nil
+            if let operation, approvedAntigravityOperations.contains(operation) {
+                return PermissionResponse(requestID: request.id, decision: .allow)
+            }
+            guard let responder = configuration.permissionResponder else {
+                // No one to ask: deny is the only safe answer.
+                return PermissionResponse(
+                    requestID: request.id,
+                    decision: .deny,
+                    reason: "No permission responder is configured"
+                )
+            }
+            let event = AgentEvent.permissionRequested(request)
+            await configuration.notifications.handle(event, session: record)
+            continuation.yield(event)
+            let answer = await responder.decide(request)
+            if answer.decision == .allowAlways, !Task.isCancelled {
+                if let operation, AntigravityACP.approves(request, response: answer) {
+                    approvedAntigravityOperations.insert(operation)
+                } else if adapter != nil {
+                    sessionPermissions.rules.append(
+                        PermissionRule(effect: .allow, toolPattern: request.toolName)
+                    )
+                }
+            }
+            return answer
         }
     }
 

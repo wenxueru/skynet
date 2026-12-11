@@ -1,7 +1,7 @@
 import Foundation
 import SkynetCore
 
-/// Sidebar projections only. Does not mutate records or own session selection.
+/// Read-only projections for the sidebar and search.
 enum SessionLibraryQuery {
     static func projects(_ projects: [Project], sessions: [SessionRecord], query: String) -> [Project] {
         var occupied: Set<ProjectID> = []
@@ -37,12 +37,28 @@ enum SessionLibraryQuery {
         return visible.filter { sessionMatches($0, query: query) }
     }
 
-    private static func projectMatches(_ project: Project, query: String) -> Bool {
+    static func visibleSessions(
+        _ sessions: [SessionRecord],
+        projectBackends: [ProjectID: BackendID],
+        machineIDs: Set<BackendID>,
+        localBackend: BackendID
+    ) -> [SessionRecord] {
+        sessions.filter { session in
+            guard session.isArchived != true else { return false }
+            if let projectID = session.projectID {
+                guard let backend = projectBackends[projectID] else { return false }
+                return machineIDs.contains(backend)
+            }
+            return machineIDs.contains(session.backendID ?? localBackend)
+        }
+    }
+
+    static func projectMatches(_ project: Project, query: String) -> Bool {
         project.name.localizedCaseInsensitiveContains(query)
             || (project.rootPath?.localizedCaseInsensitiveContains(query) ?? false)
     }
 
-    private static func sessionMatches(_ session: SessionRecord, query: String) -> Bool {
+    static func sessionMatches(_ session: SessionRecord, query: String) -> Bool {
         (session.title ?? "New session").localizedCaseInsensitiveContains(query)
     }
 }

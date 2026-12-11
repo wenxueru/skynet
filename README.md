@@ -4,16 +4,18 @@
 
 <h1 align="center">Skynet</h1>
 
+<p align="center">English · <a href="README.zh-CN.md">简体中文</a></p>
+
 <p align="center">
   <strong>A native workspace for your coding agents.</strong><br>
-  Codex &amp; Claude Code. On your Mac, with a paired iPhone or iPad.
+  Codex, Claude Code, and Antigravity CLI on your Mac, with a paired iPhone or iPad.
 </p>
 
 <p align="center">
   <a href="#demo">Demo</a> ·
   <a href="#what-you-can-do">Features</a> ·
   <a href="#quick-start">Quick start</a> ·
-  <a href="docs/architecture.md">Architecture</a>
+  <a href="docs/architecture.en.md">Architecture</a>
 </p>
 
 <p align="center"><code>macOS 14+</code> &nbsp; <code>iOS 18+</code> &nbsp; <code>SwiftUI</code> &nbsp; <code>Local + SSH</code></p>
@@ -50,7 +52,7 @@ On Mac:
 
 | Keep context | Direct the work | Stay close to the code |
 | --- | --- | --- |
-| Group sessions by project and machine | Queue follow-ups, reorder them, or Steer | Open **Review**, **Files** and **Terminal** |
+| Group sessions by project and machine. Search with `⌘F` | Queue follow-ups, reorder them, or Steer | Open **Review**, **Files** and **Terminal** |
 | Show cached sessions before refreshing | Review tool requests and stop the owning turn | Use the built-in **Browser** |
 | Load older history without loading everything | See subagents and background activity | Ask a separate question with Codex **Side chat** |
 
@@ -63,8 +65,8 @@ Claude auxiliary chat uses the CLI.
 
 ## Quick start
 
-Use macOS 14+ and an installed, authenticated Codex or Claude Code CLI.
-Building from source requires full Xcode; custom CLI paths belong in **Settings**.
+Use macOS 14+ and an installed, authenticated Codex, Claude Code, or Antigravity CLI.
+Build with Xcode 26 or later. Configure custom CLI paths in **Settings**.
 
 ### Build the macOS app
 
@@ -86,6 +88,12 @@ Queue follow-ups while it runs; open code tools from the top-right side-panel bu
 
 For SSH sessions, configure a host alias and install/authenticate the provider CLI on that host.
 
+Skynet uses [Antigravity's Agent Client Protocol](https://antigravity.google/docs/ide/extensions/acp/)
+to list, read, and resume CLI conversations on the Mac and on each SSH host. Sign in
+with `agy acp --login` on each machine. Existing Antigravity App conversations can
+be [copied into the CLI](https://antigravity.google/docs/search/#find-past-conversations-1)
+through `/resume` and **Other**. Press `Y` to import a copy with its own CLI conversation ID.
+
 ### Connect your phone
 
 The iOS client is available from source; build the **Skynet** scheme for iOS 18+.
@@ -104,10 +112,10 @@ From the repository root, with `DEVELOPER_DIR` set to your full Xcode installati
 
 ```sh
 swift test --package-path Packages/SkynetCore
-xcodegen generate --spec project.yml  # after changing targets or build settings
-zsh Design/render-readme-demo.sh
+xcodegen generate --spec project.yml  # regenerate after adding sources or changing build settings
+zsh Demos/render-readme-demo.sh
 # Choose an available iPhone simulator from `xcrun simctl list devices`.
-zsh Design/render-ios-demo.sh <simulator-UDID>
+zsh Demos/render-ios-demo.sh <simulator-UDID>
 ```
 
 </details>
@@ -121,7 +129,7 @@ zsh Design/render-ios-demo.sh <simulator-UDID>
 | `SkynetMobile` | Phone models, pairing credentials and encrypted relay protocol |
 | `Skynet` | iOS/iPadOS client; delegates execution to a paired Mac |
 
-See [Architecture](docs/architecture.md) for module boundaries and execution ownership.
+See [Architecture](docs/architecture.en.md) for module boundaries and execution ownership.
 
 ## References
 

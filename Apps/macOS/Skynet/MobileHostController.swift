@@ -421,7 +421,7 @@ final class MobileHostController {
             if try dispatchLedger.wasAccepted(dispatch, sessionID: record.id.description, digest: digest) {
                 return .ok
             }
-            guard !model.isRunning, record.status != .running,
+            guard !model.isRunning, !model.isSessionChanging(record.id), record.status != .running,
                   model.scheduledDispatchingSessionID != record.id else { throw busy() }
             let url = try dispatchLedger.writableURL(receiptsURL)
             let attachments = try payload.attachments.map { image -> SkynetCore.ImageAttachment in

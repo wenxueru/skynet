@@ -194,7 +194,7 @@ enum ComposerCatalog {
                 ("memory", "Edit project memory"),
                 ("review", "Review the current implementation"),
             ]
-        case nil:
+        case .antigravity, nil:
             providerCommands = []
         }
         return (common + providerCommands).map {

@@ -17,6 +17,7 @@ struct SkynetMacApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1320, height: 860)
+        .commands { SkynetSearchCommands() }
 
         Settings {
             ProviderSettingsView(model: model)

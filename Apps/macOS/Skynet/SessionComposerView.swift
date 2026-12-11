@@ -9,6 +9,7 @@ struct SessionComposerView<Content: View>: View {
     @Bindable var model: AppModel
     @Binding var draft: String
     @ViewBuilder var content: Content
+    @State private var draftSessionID: SessionID?
     @State private var draftSaveTask: Task<Void, Never>?
     @State private var isImageImporterPresented = false
     @State private var composerSelection = NSRange(location: 0, length: 0)
@@ -40,29 +41,17 @@ struct SessionComposerView<Content: View>: View {
     }
 
     var body: some View {
-        ZStack(alignment: .bottomTrailing) {
-            VStack(spacing: 0) {
-                content
-                composer
-            }
-            if isCodexEffortPresented {
-                Color.black.opacity(0.001)
-                    .ignoresSafeArea()
-                    .onTapGesture { isCodexEffortPresented = false }
-                codexEffortPanel
-                    .padding(.trailing, 42)
-                    .padding(.bottom, 92)
-            }
+        VStack(spacing: 0) {
+            content
+            composer
         }
         .onAppear {
             restoreComposerDraft(for: model.selectedSessionID)
         }
-        .onChange(of: model.selectedSessionID) { oldID, newID in
-            draftSaveTask?.cancel()
-            if let oldID, model.sessions.contains(where: { $0.id == oldID }) {
-                model.saveComposerDraft(draft, attachments: model.pendingAttachments, for: oldID)
-            }
+        .onChange(of: model.selectedSessionID) { _, newID in
+            saveCurrentComposerDraft()
             restoreComposerDraft(for: newID)
+            isCodexEffortPresented = false
             pendingSchedule = nil
         }
         .onChange(of: draft) { _, _ in
@@ -71,17 +60,15 @@ struct SessionComposerView<Content: View>: View {
             scheduleDraftSave()
         }
         .onChange(of: model.pendingAttachments) { _, _ in scheduleDraftSave() }
-        .onDisappear {
-            draftSaveTask?.cancel()
-            if let sessionID = model.selectedSessionID {
-                model.saveComposerDraft(draft, attachments: model.pendingAttachments, for: sessionID)
-            }
-        }
+        .onDisappear(perform: saveCurrentComposerDraft)
         .task(id: composerCatalogID) {
-            composerItems = await ComposerCatalog.load(
+            composerItems = []
+            let items = await ComposerCatalog.load(
                 projectPath: model.selectedProject?.rootPath,
                 providerKind: model.selectedProvider?.kind
             )
+            guard !Task.isCancelled else { return }
+            composerItems = items
         }
         .task(id: modelCatalogID) {
             let provider = model.selectedProvider
@@ -139,8 +126,7 @@ struct SessionComposerView<Content: View>: View {
 
     private var composer: some View {
         let suggestions = visibleSuggestions
-        let hasMessageContent = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            || !model.pendingAttachments.isEmpty
+        let canSend = acceptsSubmissions && hasMessageContent
         return VStack(spacing: 8) {
             if !model.queuedPrompts.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
@@ -155,6 +141,7 @@ struct SessionComposerView<Content: View>: View {
                            }) {
                             Button("Send next") { model.sendNextQueued(for: sessionID) }
                                 .font(.caption)
+                                .disabled(!acceptsSubmissions)
                         }
                     }
                     ScrollView {
@@ -259,23 +246,9 @@ struct SessionComposerView<Content: View>: View {
                     suggestionList(suggestions)
                 }
 
-                ComposerTextView(
-                    text: $draft,
-                    selection: $composerSelection,
-                    onSend: submit,
-                    onPasteImage: { model.attachImage(
-                        data: $0, mediaType: "image/png", fileName: "Pasted image.png"
-                    ) },
-                    onPasteFiles: { $0.forEach(model.attachImage) },
-                    suggestionsPresented: !suggestions.isEmpty,
-                    onMoveSuggestion: moveSuggestion,
-                    onAcceptSuggestion: acceptSelectedSuggestion,
-                    onDismissSuggestions: dismissSuggestions
-                )
-                    .id(model.selectedSessionID)
-                    .frame(minHeight: 48, maxHeight: 130)
+                composerEditor(showsSuggestions: !suggestions.isEmpty)
 
-                HStack {
+                HStack(spacing: 6) {
                     Button { isImageImporterPresented = true } label: {
                         Image(systemName: "plus")
                             .frame(width: 28, height: 28)
@@ -303,6 +276,7 @@ struct SessionComposerView<Content: View>: View {
                             .frame(width: 28, height: 28)
                     }
                     .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
                     .fixedSize()
                     .help(pendingSchedule.map {
                         "Scheduled for \($0.fireDate(from: Date()).formatted(date: .abbreviated, time: .shortened))"
@@ -310,12 +284,14 @@ struct SessionComposerView<Content: View>: View {
                     .accessibilityLabel("Schedule send")
 
                     permissionMenu
-                    Spacer()
+                    Spacer(minLength: 6)
                     if model.selectedProvider?.kind == .codex {
                         codexEffortPicker
                     } else {
                         modelMenu
-                        effortMenu
+                        if model.selectedProvider?.kind != .antigravity {
+                            effortMenu
+                        }
                     }
                     if model.canStopSelectedSession {
                         Button(action: model.cancel) {
@@ -331,29 +307,74 @@ struct SessionComposerView<Content: View>: View {
                     Button(action: submit) {
                         Image(systemName: model.shouldQueueComposerSubmission ? "text.badge.plus" : "arrow.up")
                             .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(hasMessageContent ? Color.white : .secondary)
-                            .frame(width: 34, height: 34)
-                            .background(hasMessageContent ? Color.accentColor : Color(nsColor: .controlBackgroundColor),
+                            .foregroundStyle(canSend ? Color.white : .secondary)
+                            .frame(width: 30, height: 30)
+                            .background(canSend ? Color.accentColor : Color(nsColor: .controlBackgroundColor),
                                         in: Circle())
                     }
                     .buttonStyle(.plain)
                     .help(submissionLabel)
                     .accessibilityLabel(submissionLabel)
-                    .disabled(!hasMessageContent)
+                    .disabled(!canSend)
                 }
+                .font(.callout)
             }
-            .padding(12)
-            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 22))
+            .padding(.horizontal, 10)
+            .padding(.top, 7)
+            .padding(.bottom, 8)
+            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 16))
             .overlay {
-                RoundedRectangle(cornerRadius: 22)
-                    .stroke(Color(nsColor: .separatorColor), lineWidth: 1)
+                RoundedRectangle(cornerRadius: 16)
+                    .strokeBorder(Color(nsColor: .separatorColor).opacity(0.8), lineWidth: 1)
+                    .allowsHitTesting(false)
             }
         }
-        .frame(maxWidth: 860)
-        .padding(.horizontal, 24)
-        .padding(.bottom, 16)
+        .frame(maxWidth: SessionColumn.width)
+        .padding(.horizontal, SessionColumn.inset)
+        .padding(.bottom, 15)
         .frame(maxWidth: .infinity)
-        .background(.bar)
+    }
+
+    private func composerEditor(showsSuggestions: Bool) -> some View {
+        // Use the draft's wrapped lines to size the native editor. Its scroll
+        // view takes over once the composer reaches six lines.
+        Text(draft + "\u{200B}")
+            .font(.body)
+            .lineLimit(6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .hidden()
+            .accessibilityHidden(true)
+            .frame(minHeight: 34)
+            .overlay(alignment: .topLeading) {
+                if draft.isEmpty {
+                    Text("Write a message")
+                        .font(.body)
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, 9)
+                        .padding(.top, 7)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .overlay {
+                ComposerTextView(
+                    text: $draft,
+                    selection: $composerSelection,
+                    onSend: submit,
+                    onPasteImage: { model.attachImage(
+                        data: $0, mediaType: "image/png", fileName: "Pasted image.png"
+                    ) },
+                    onPasteFiles: { $0.forEach(model.attachImage) },
+                    suggestionsPresented: showsSuggestions,
+                    onMoveSuggestion: moveSuggestion,
+                    onAcceptSuggestion: acceptSelectedSuggestion,
+                    onDismissSuggestions: dismissSuggestions
+                )
+                .id(model.selectedSessionID)
+            }
     }
 
     private var submissionLabel: String {
@@ -365,7 +386,9 @@ struct SessionComposerView<Content: View>: View {
         Menu {
             modelOptions
         } label: {
-            Text(selectedModelName).lineLimit(1)
+            Text(selectedModelName)
+                .lineLimit(1)
+                .frame(maxWidth: 140)
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
@@ -665,11 +688,14 @@ struct SessionComposerView<Content: View>: View {
                 Image(systemName: "chevron.down").font(.caption2)
             }
             .foregroundStyle(.secondary)
-            .padding(.horizontal, 14)
-            .frame(height: 30)
-            .background(Color(nsColor: .controlBackgroundColor), in: Capsule())
+            .padding(.horizontal, 9)
+            .frame(height: 27)
+            .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 7))
         }
         .buttonStyle(.plain)
+        .popover(isPresented: $isCodexEffortPresented, arrowEdge: .bottom) {
+            codexEffortPanel
+        }
     }
 
     private var codexEffortPanel: some View {
@@ -845,9 +871,18 @@ struct SessionComposerView<Content: View>: View {
                             revision: modelCatalogRevision)
     }
 
+    private var hasMessageContent: Bool {
+        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !model.pendingAttachments.isEmpty
+    }
+
+    private var acceptsSubmissions: Bool {
+        guard let session = model.selectedSession else { return false }
+        return session.isArchived != true && !model.isSelectedSessionChanging
+    }
+
     private func submit() {
+        guard acceptsSubmissions, hasMessageContent else { return }
         let prompt = draft
-        guard !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !model.pendingAttachments.isEmpty else { return }
         if let pendingSchedule {
             if model.enqueueDraft(prompt, scheduledAt: pendingSchedule.fireDate(from: Date())) {
                 draft = ""
@@ -864,6 +899,7 @@ struct SessionComposerView<Content: View>: View {
     }
 
     private func restoreComposerDraft(for sessionID: SessionID?) {
+        draftSessionID = sessionID
         let saved = sessionID.flatMap(model.loadComposerDraft)
         draft = saved?.text ?? ""
         model.pendingAttachments = saved?.attachments ?? []
@@ -871,7 +907,7 @@ struct SessionComposerView<Content: View>: View {
 
     private func scheduleDraftSave() {
         draftSaveTask?.cancel()
-        guard let sessionID = model.selectedSessionID else { return }
+        guard let sessionID = draftSessionID, model.selectedSessionID == sessionID else { return }
         let text = draft
         let attachments = model.pendingAttachments
         draftSaveTask = Task {
@@ -879,6 +915,14 @@ struct SessionComposerView<Content: View>: View {
             guard !Task.isCancelled, model.selectedSessionID == sessionID else { return }
             model.saveComposerDraft(text, attachments: attachments, for: sessionID)
         }
+    }
+
+    private func saveCurrentComposerDraft() {
+        draftSaveTask?.cancel()
+        guard let sessionID = draftSessionID, model.sessions.contains(where: { $0.id == sessionID }) else {
+            return
+        }
+        model.saveComposerDraft(draft, attachments: model.pendingAttachments, for: sessionID)
     }
 
 }

@@ -168,6 +168,20 @@ struct SessionTranscriptExportTests {
         #expect(text.contains("[Image: shot.png]"))
     }
 
+    @Test func markdownOmitsSyntheticReplayTimestamps() throws {
+        let date = Date(timeIntervalSince1970: 1_791_040_000)
+        let replay = Message(
+            origin: .user, content: [.text("Replayed")], createdAt: date, timestampIsApproximate: true
+        )
+        let recorded = Message(origin: .agent, content: [.text("Recorded")], createdAt: date)
+        let data = try SessionTranscriptExport.data(
+            session: SessionRecord(providerID: .antigravity), messages: [replay, recorded], format: .markdown
+        )
+        let markdown = String(decoding: data, as: UTF8.self)
+        #expect(markdown.contains("## User\n\nReplayed"))
+        #expect(markdown.contains("## Agent · \(date.ISO8601Format())\n\nRecorded"))
+    }
+
     @Test func legacySessionStillDecodesWithoutPinOrUnreadFields() throws {
         let session = SessionRecord(providerID: .codex)
         var raw = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(session)) as? [String: Any])

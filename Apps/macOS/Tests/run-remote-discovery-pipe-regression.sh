@@ -3,6 +3,7 @@ set -euo pipefail
 build_products=${1:?Usage: zsh Apps/macOS/Tests/run-remote-discovery-pipe-regression.sh <Build/Products/Release>}
 export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}
 fixture_dir=$(mktemp -d /private/tmp/skynet-remote-pipes.XXXXXX)
+# Discovery uses the injectable backend. Substitute only the raw transcript-process launch here.
 awk 'FNR==NR {
     if($0 ~ /try process.run\(\)/) print "            RemotePipeFixture.replaceLaunch(process)";
     print;

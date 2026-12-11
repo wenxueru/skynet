@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		02501773126D58D690BBA46F /* SessionListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80FCC824B9D59C2FD006B6B6 /* SessionListView.swift */; };
+		0437D65F34D89EF6C7F2F2BE /* MenuRowButtonStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36804ABA3D4711524D90716D /* MenuRowButtonStyle.swift */; };
 		06F6D83CDD03210FD3A6329F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 900761CC2A6A82205C2B8AC4 /* Assets.xcassets */; };
 		0848BDBE4CE57C908B4A76D3 /* SidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD9EE3397FA8C035920F2C18 /* SidebarView.swift */; };
 		0A9169DBCAA4CDD20E556AC5 /* AppActivityState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02B5A7D0488F8234E296514C /* AppActivityState.swift */; };
@@ -38,6 +39,7 @@
 		44D86DFCFDA6FE34BA886287 /* PairingCodeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C72C8D4C7CDAC186372CC5E /* PairingCodeTests.swift */; };
 		45085CEF4E84A79E478AEF59 /* Formatters.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51C72B6D0C67E75A49B8630F /* Formatters.swift */; };
 		477B9006F008FC0FC2C6A0DC /* ComposerViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CBBCDABBB956CC6CCC22344 /* ComposerViewModelTests.swift */; };
+		4CD36ED2E908275599FFA985 /* SessionSidebar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FF945BC499EFE0CA1084FD3 /* SessionSidebar.swift */; };
 		4E7D9893EEF83A10E3A0A214 /* PreviewEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6682E85F3F5EE301DCF58498 /* PreviewEnvironment.swift */; };
 		537FB4BFDA2D53570752B492 /* SessionViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A193532FB270F0D4862F011 /* SessionViewModelTests.swift */; };
 		53D38DEE32AD89856D336779 /* SessionIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = 051F2EF0638A8239EF522CF8 /* SessionIndex.swift */; };
@@ -53,6 +55,7 @@
 		6FECF84BF5F5B284D0A9B6DB /* ConnectionBannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC61775A6D4DC36D29EDBEC0 /* ConnectionBannerView.swift */; };
 		72022291AE75165730B95CD7 /* TranscriptSearchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CEA4BAB66D3B7A61BF285C8 /* TranscriptSearchTests.swift */; };
 		72B77BEAB64ACBA0B878BED6 /* SkynetMobile in Frameworks */ = {isa = PBXBuildFile; productRef = C33EC00598F2CDC4E928F073 /* SkynetMobile */; };
+		742FA5A708465DAB7B7DFE2A /* ProviderIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04D92295C110BCB863CCB243 /* ProviderIcon.swift */; };
 		764969FD368B049C2AFEAF2B /* SkynetMacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F54A3068B5DBC3A948AA9E4 /* SkynetMacApp.swift */; };
 		76A191344022A40A8622C9A7 /* SkynetMobile in Frameworks */ = {isa = PBXBuildFile; productRef = 95A1A7FC26111678B145F015 /* SkynetMobile */; };
 		773FF116C6BC549C9AE3B553 /* TranscriptPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 149F4F8648609EC54125F3F4 /* TranscriptPresentation.swift */; };
@@ -64,6 +67,7 @@
 		8667FA012CD95A0F06BE9AE8 /* terminal.html in Resources */ = {isa = PBXBuildFile; fileRef = B40A833536D109EFFBC7F7EA /* terminal.html */; };
 		8770BBB7754DC9817F552BA0 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 88099F57EF95077FF3554C47 /* Assets.xcassets */; };
 		877C0AADDB1D16B69D023C96 /* LibraryListContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0827826BA70E1A33E63A9F05 /* LibraryListContent.swift */; };
+		8CFF16F8F7D523A8DBA88EFB /* SkynetSearchPalette.swift in Sources */ = {isa = PBXBuildFile; fileRef = 630B1282756462BFDD240300 /* SkynetSearchPalette.swift */; };
 		8DC9D9C04274B4789657E557 /* MobileHostController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 598A972F53D9F42357BD4988 /* MobileHostController.swift */; };
 		8EDFC506E0D2F7B08AEA8C56 /* ComposerImageImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E778C0B47588B51B0F44FB2 /* ComposerImageImport.swift */; };
 		902129C36991CC065020AC75 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF309344463423CCB0B57D87 /* Theme.swift */; };
@@ -103,6 +107,7 @@
 		D683F5B8F3F2D6F0B08886F6 /* JumpToBottomButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13CEF0350F6D03D442958C9F /* JumpToBottomButton.swift */; };
 		D90ACD8FDBF79B224D0EA2A4 /* TestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F9D25E284C705F5087EDB5D /* TestSupport.swift */; };
 		DB1A146765630BFD121EB3AC /* SessionComposerStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A7CB58D93F27F5C8AF6BC0B /* SessionComposerStorage.swift */; };
+		DC00DED42A9276821C727874 /* SidebarControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFDDA30FA3840FDB7B198C91 /* SidebarControls.swift */; };
 		DCC33FD08246015888002B6A /* TranscriptSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76C7F79493029A71E00EB7E8 /* TranscriptSearch.swift */; };
 		DD28F48C7F129BB4A7EB6C25 /* SessionComposerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E48EA70CFB7F280AB4992A0 /* SessionComposerView.swift */; };
 		DD8A5DA538E1B8DCEDDB237D /* IntegratedTerminalView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53C3EE8DCD404FE2D7188A5C /* IntegratedTerminalView.swift */; };
@@ -114,6 +119,7 @@
 		F53EB44A50781FA2A2091826 /* ConnectionMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6405B2D26C0218E7BD507FB9 /* ConnectionMonitor.swift */; };
 		F58CC36A23C566276CE66427 /* PairingViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E06D3D3D3960045A4ED87FB /* PairingViewModelTests.swift */; };
 		F9058E999AA4F91206A3E672 /* MobileDispatchLedger.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F52718BA177D90D879856E5 /* MobileDispatchLedger.swift */; };
+		FC7350C6C7D8CAB69E72969A /* SkynetDock.icon in Resources */ = {isa = PBXBuildFile; fileRef = 576B01B7AC4CDA68DC1BD4FB /* SkynetDock.icon */; };
 		FE8CB5EA81DAC469B73BAF1A /* SessionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 951127200127B3B6F582AAFB /* SessionView.swift */; };
 /* End PBXBuildFile section */
 
@@ -139,6 +145,7 @@
 		00F085BE9CF3C0A158B0EE8F /* xterm.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = xterm.js; sourceTree = "<group>"; };
 		0223DAE61E4B57BD4B564E22 /* xterm.css */ = {isa = PBXFileReference; lastKnownFileType = text.css; path = xterm.css; sourceTree = "<group>"; };
 		02B5A7D0488F8234E296514C /* AppActivityState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppActivityState.swift; sourceTree = "<group>"; };
+		04D92295C110BCB863CCB243 /* ProviderIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderIcon.swift; sourceTree = "<group>"; };
 		051F2EF0638A8239EF522CF8 /* SessionIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionIndex.swift; sourceTree = "<group>"; };
 		06CB5FB36F6C9EC9175E987D /* SessionLibraryQuery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionLibraryQuery.swift; sourceTree = "<group>"; };
 		0827826BA70E1A33E63A9F05 /* LibraryListContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryListContent.swift; sourceTree = "<group>"; };
@@ -163,6 +170,7 @@
 		2FF49F751FCA317923A08FF4 /* TextComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TextComponents.swift; sourceTree = "<group>"; };
 		3302FC1017A47AFC26FE66FF /* ComposerTextView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerTextView.swift; sourceTree = "<group>"; };
 		33AFA14C04AB51E006BB5076 /* ComposerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerView.swift; sourceTree = "<group>"; };
+		36804ABA3D4711524D90716D /* MenuRowButtonStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuRowButtonStyle.swift; sourceTree = "<group>"; };
 		3719BAEEC5F53DE8F08211DC /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
 		39B92FD958BADE636337B66D /* LiveActivitySupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivitySupport.swift; sourceTree = "<group>"; };
 		3B125ECCDDE12FF1EBAC61A4 /* AppEnvironment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppEnvironment.swift; sourceTree = "<group>"; };
@@ -179,10 +187,13 @@
 		536AECABC44B961DFA9BB1A5 /* SessionSettingsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionSettingsSheet.swift; sourceTree = "<group>"; };
 		53C3EE8DCD404FE2D7188A5C /* IntegratedTerminalView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IntegratedTerminalView.swift; sourceTree = "<group>"; };
 		567F8E9E59EF991D8197A2DA /* SessionTranscriptController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionTranscriptController.swift; sourceTree = "<group>"; };
+		576B01B7AC4CDA68DC1BD4FB /* SkynetDock.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = SkynetDock.icon; sourceTree = "<group>"; };
 		598A972F53D9F42357BD4988 /* MobileHostController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileHostController.swift; sourceTree = "<group>"; };
 		5CBBCDABBB956CC6CCC22344 /* ComposerViewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerViewModelTests.swift; sourceTree = "<group>"; };
 		5DE6FA280BA9BD62D89867ED /* PermissionRequestCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PermissionRequestCard.swift; sourceTree = "<group>"; };
+		5FF945BC499EFE0CA1084FD3 /* SessionSidebar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionSidebar.swift; sourceTree = "<group>"; };
 		608FF024BCC3E071C1F6FE7B /* Skynet.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Skynet.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		630B1282756462BFDD240300 /* SkynetSearchPalette.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SkynetSearchPalette.swift; sourceTree = "<group>"; };
 		63C4A73C69BE61AFC7663B21 /* QueuedPromptsBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QueuedPromptsBar.swift; sourceTree = "<group>"; };
 		6405B2D26C0218E7BD507FB9 /* ConnectionMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionMonitor.swift; sourceTree = "<group>"; };
 		6682E85F3F5EE301DCF58498 /* PreviewEnvironment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreviewEnvironment.swift; sourceTree = "<group>"; };
@@ -246,6 +257,7 @@
 		F92EDBEEC775C1B61EBCA1EF /* QRScannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRScannerView.swift; sourceTree = "<group>"; };
 		FC01DDE3E14ABD4DC049EA2A /* BadgeAndStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BadgeAndStatus.swift; sourceTree = "<group>"; };
 		FF309344463423CCB0B57D87 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
+		FFDDA30FA3840FDB7B198C91 /* SidebarControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarControls.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -286,6 +298,15 @@
 				CD9EE3397FA8C035920F2C18 /* SidebarView.swift */,
 			);
 			path = Library;
+			sourceTree = "<group>";
+		};
+		13BFD23526AC6FE4179C36EA /* Features */ = {
+			isa = PBXGroup;
+			children = (
+				6C5A4AC8CE399B64BE47E503 /* Search */,
+				A298B15311B4CBB4B5F52EED /* Sidebar */,
+			);
+			path = Features;
 			sourceTree = "<group>";
 		};
 		1ACFB730ACBE379F151C12CC /* Features */ = {
@@ -425,6 +446,14 @@
 			);
 			sourceTree = "<group>";
 		};
+		6C5A4AC8CE399B64BE47E503 /* Search */ = {
+			isa = PBXGroup;
+			children = (
+				630B1282756462BFDD240300 /* SkynetSearchPalette.swift */,
+			);
+			path = Search;
+			sourceTree = "<group>";
+		};
 		7A98736EE536D18EAD4909A8 /* Composer */ = {
 			isa = PBXGroup;
 			children = (
@@ -485,6 +514,15 @@
 			path = Support;
 			sourceTree = "<group>";
 		};
+		A298B15311B4CBB4B5F52EED /* Sidebar */ = {
+			isa = PBXGroup;
+			children = (
+				5FF945BC499EFE0CA1084FD3 /* SessionSidebar.swift */,
+				FFDDA30FA3840FDB7B198C91 /* SidebarControls.swift */,
+			);
+			path = Sidebar;
+			sourceTree = "<group>";
+		};
 		B471D9E684CF70C2154FAB8B /* Components */ = {
 			isa = PBXGroup;
 			children = (
@@ -535,8 +573,11 @@
 				567F8E9E59EF991D8197A2DA /* SessionTranscriptController.swift */,
 				D3565ECD84A39F9A3BC8E70D /* SessionTranscriptView.swift */,
 				4EB880CA90F048551ED69FAF /* SessionTurnExecutor.swift */,
+				576B01B7AC4CDA68DC1BD4FB /* SkynetDock.icon */,
 				7F54A3068B5DBC3A948AA9E4 /* SkynetMacApp.swift */,
 				149F4F8648609EC54125F3F4 /* TranscriptPresentation.swift */,
+				E8D7AB459179A023CD48FC95 /* Components */,
+				13BFD23526AC6FE4179C36EA /* Features */,
 				E63DFDC33AD165F357A217BB /* TerminalAssets */,
 			);
 			name = Skynet;
@@ -563,6 +604,15 @@
 				00F085BE9CF3C0A158B0EE8F /* xterm.js */,
 			);
 			path = TerminalAssets;
+			sourceTree = "<group>";
+		};
+		E8D7AB459179A023CD48FC95 /* Components */ = {
+			isa = PBXGroup;
+			children = (
+				36804ABA3D4711524D90716D /* MenuRowButtonStyle.swift */,
+				04D92295C110BCB863CCB243 /* ProviderIcon.swift */,
+			);
+			path = Components;
 			sourceTree = "<group>";
 		};
 		F1054AC60538D5B759EAC20E /* Transport */ = {
@@ -729,6 +779,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				8770BBB7754DC9817F552BA0 /* Assets.xcassets in Resources */,
+				FC7350C6C7D8CAB69E72969A /* SkynetDock.icon in Resources */,
 				3924856B61C139ACA5848941 /* addon-fit.js in Resources */,
 				8667FA012CD95A0F06BE9AE8 /* terminal.html in Resources */,
 				28B2CA928F6C4D65C8BF7770 /* xterm.css in Resources */,
@@ -845,12 +896,14 @@
 				A969F3C8314542F3F1C30C87 /* ContentView.swift in Sources */,
 				DD8A5DA538E1B8DCEDDB237D /* IntegratedTerminalView.swift in Sources */,
 				A91C57A9EC421401CF8B32FB /* MacSessionDiscovery.swift in Sources */,
+				0437D65F34D89EF6C7F2F2BE /* MenuRowButtonStyle.swift in Sources */,
 				22FED88209A8E4655FBF7B18 /* MobileAccessSettingsView.swift in Sources */,
 				F9058E999AA4F91206A3E672 /* MobileDispatchLedger.swift in Sources */,
 				8DC9D9C04274B4789657E557 /* MobileHostController.swift in Sources */,
 				BF661CD5408B38B5B6C49C21 /* MobileSessionProjection.swift in Sources */,
 				101E4FFFB0B9061C16F5C37B /* NetworkConnectivityMonitor.swift in Sources */,
 				559F96DA6E053CCD394D3D4B /* ProcessDiagnosticsReader.swift in Sources */,
+				742FA5A708465DAB7B7DFE2A /* ProviderIcon.swift in Sources */,
 				80FAD8A9EED3B63F8F6C3364 /* ProviderModelDiscovery.swift in Sources */,
 				D3E82D43DEF3F8A4F3C4AC32 /* ProviderSettingsView.swift in Sources */,
 				BB7B0A68AD2201C041E84986 /* SessionBrowserView.swift in Sources */,
@@ -861,10 +914,13 @@
 				3A8DACCE3A1338494FB3733E /* SessionFilesView.swift in Sources */,
 				3710467B88BF53B8F11D515E /* SessionLibraryQuery.swift in Sources */,
 				9471B01FBE7659464AF01F6F /* SessionPermissionController.swift in Sources */,
+				4CD36ED2E908275599FFA985 /* SessionSidebar.swift in Sources */,
 				C530A6BC68F1CD5E308B0876 /* SessionTranscriptController.swift in Sources */,
 				C4DED4A0A030C5A2B4C4B7F3 /* SessionTranscriptView.swift in Sources */,
 				2AB8453EDF107A9E18A6284D /* SessionTurnExecutor.swift in Sources */,
+				DC00DED42A9276821C727874 /* SidebarControls.swift in Sources */,
 				764969FD368B049C2AFEAF2B /* SkynetMacApp.swift in Sources */,
+				8CFF16F8F7D523A8DBA88EFB /* SkynetSearchPalette.swift in Sources */,
 				773FF116C6BC549C9AE3B553 /* TranscriptPresentation.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -1009,7 +1065,7 @@
 		B4861809CD5C4FE6C970A514 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_APPICON_NAME = SkynetDock;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -1139,7 +1195,7 @@
 		EFAC5CEB9DDBCCEF0582A985 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_APPICON_NAME = SkynetDock;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				GENERATE_INFOPLIST_FILE = YES;

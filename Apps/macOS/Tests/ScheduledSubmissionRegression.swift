@@ -25,6 +25,8 @@ final class ScheduledModelHarness {
     var queuedPrompts: [QueuedPrompt] = []
     var pendingAttachments: [ImageAttachment] = []
     var scheduledQueueSessionIDs: Set<SessionID> = []
+    var pendingSessionChanges: Set<SessionID> = []
+    var isSelectedSessionChanging: Bool { selectedSessionID.map(pendingSessionChanges.contains) ?? false }
     var scheduledDispatch: Task<Void, Never>?
     var scheduledDispatchSessionID: SessionID?
     var scheduledSession: AgentSession?
@@ -32,6 +34,7 @@ final class ScheduledModelHarness {
     var canSteerQueuedPrompt = false
     var isRunning = false
     var activeTurnSessionID: SessionID?
+    var transcriptWaitingForTurn: SessionID?
     var isSelectedSessionRunning: Bool { isRunning && selectedSessionID == activeTurnSessionID }
     // PRODUCTION_STOP_VISIBILITY
     var activeSession: AgentSession?
@@ -75,7 +78,7 @@ final class ScheduledModelHarness {
     func replace(_ record: SessionRecord) {
         if let index = sessions.firstIndex(where: { $0.id == record.id }) { sessions[index] = record }
     }
-    func loadTranscript(for id: SessionID) { transcriptLoads.append(id) }
+    func loadTranscript(for id: SessionID, preservePagination: Bool = false) { transcriptLoads.append(id) }
     func apply(_ event: AgentEvent, sessionID: SessionID) { appliedEvents.append(event) }
     func seedDue(_ text: String) throws -> QueuedPrompt {
         let entry = QueuedPrompt(text: text, attachments: [], scheduledAt: Date().addingTimeInterval(-1))
@@ -355,6 +358,35 @@ enum ScheduledSubmissionRegression {
         idle.selectedSessionID = nil
         idle.scheduledDispatchSessionID = nil
         check(!idle.shouldQueueComposerSubmission, "two absent identities are not a scheduled send")
+
+        var archivedRecord = record()
+        archivedRecord.isArchived = true
+        let archivedBackend = ScriptedExecutionBackend()
+        let archived = ScheduledModelHarness(store: store, root: root, record: archivedRecord,
+                                             backend: archivedBackend)
+        let archivedComposer = ScheduledComposerHarness(model: archived)
+        archivedComposer.draft = "keep draft while archived"
+        archivedComposer.submitDraft()
+        let archivedEntry = try archived.seedDue("paused while archived")
+        archived.fireScheduled()
+        check(archivedComposer.draft == "keep draft while archived"
+              && archived.streamTask == nil && archived.scheduledDispatch == nil
+              && archivedBackend.launchedRequests.isEmpty
+              && archived.durableQueue(for: archivedRecord.id).first?.id == archivedEntry.id,
+              "an archived session retains its draft and scheduled prompt without dispatching")
+
+        let changing = ScheduledModelHarness(store: store, root: root, record: record(),
+                                             backend: ScriptedExecutionBackend())
+        changing.pendingSessionChanges.insert(changing.selectedSessionID!)
+        let changingComposer = ScheduledComposerHarness(model: changing)
+        changingComposer.draft = "keep draft during archive"
+        changingComposer.submitDraft()
+        let changingEntry = try changing.seedDue("paused while changing")
+        changing.fireScheduled()
+        check(changingComposer.draft == "keep draft during archive"
+              && changing.streamTask == nil && changing.scheduledDispatch == nil
+              && changing.durableQueue(for: changing.selectedSessionID!).first?.id == changingEntry.id,
+              "a provider archive or deletion in progress protects drafts and scheduled prompts")
 
         let imageModel = ScheduledModelHarness(store: store, root: root, record: record(),
                                               backend: ScriptedExecutionBackend())

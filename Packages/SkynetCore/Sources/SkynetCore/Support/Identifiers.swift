@@ -86,6 +86,7 @@ public struct BackendID: RawRepresentable, Hashable, Codable, Sendable,
 extension ProviderID {
     /// Built-in provider: the Codex CLI.
     public static let codex = ProviderID("codex")
+    public static let antigravity = ProviderID("antigravity")
     /// Built-in provider: the Claude Code CLI.
     public static let claudeCode = ProviderID("claude-code")
 }

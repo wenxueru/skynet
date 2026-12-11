@@ -13,6 +13,7 @@ final class AppModel {
     let storageDirectoryURL: URL?
     var mobileActiveSessionID: SkynetCore.SessionID?
     var scheduledDispatchingSessionID: SkynetCore.SessionID?
+    var changingSessionID: SkynetCore.SessionID?
     var mobilePermission: (request: PermissionRequest, token: UUID, owner: SkynetCore.SessionID)?
     var isRunning = false
     var sendEffects = 0
@@ -28,6 +29,7 @@ final class AppModel {
     func sessions(for project: SkynetCore.Project) -> [SkynetCore.SessionRecord] {
         sessions.filter { $0.projectID == project.id }
     }
+    func isSessionChanging(_ id: SkynetCore.SessionID) -> Bool { changingSessionID == id }
     func mobileBackendID(for project: SkynetCore.Project) -> BackendID { BackendID("synthetic-backend") }
     func executionBackend(for record: SkynetCore.SessionRecord) -> any ExecutionBackend {
         fatalError("Fixture must never execute a native provider operation.")
@@ -326,6 +328,12 @@ enum MobileHostRegression {
         try require(model.permissionAnswers == [.allow, .deny], "Deny maps to native permission denial")
 
         let prompt = PromptPayload(text: "Synthetic accepted")
+        model.changingSessionID = sharedSession.id
+        try await rejected("Mobile send waits for a pending session change") {
+            try await rpc(offer, secret: accessToken, .send(.init(sharedSession.id.description), prompt))
+        }
+        try require(model.sendEffects == 0, "Rejected send does not consume the dispatch ID")
+        model.changingSessionID = nil
         try await phone.sendPrompt(prompt, to: .init(sharedSession.id.description))
         try await phone.sendPrompt(prompt, to: .init(sharedSession.id.description))
         try require(model.sendEffects == 1, "Accepted dispatch retry executes exactly once, even while busy")

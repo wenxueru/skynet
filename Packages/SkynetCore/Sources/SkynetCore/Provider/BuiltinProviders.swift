@@ -21,8 +21,13 @@ extension AgentProviderDescriptor {
         notes: "The Claude Code CLI. Launches the `claude` executable found on the backend's PATH."
     )
 
+    public static let antigravity = AgentProviderDescriptor(
+        id: .antigravity, kind: .antigravity, displayName: "Antigravity",
+        notes: "Google Antigravity CLI (agy acp)."
+    )
+
     /// All providers SkynetCore ships knowledge of.
-    public static let builtIns: [AgentProviderDescriptor] = [.codex, .claudeCode]
+    public static let builtIns: [AgentProviderDescriptor] = [.codex, .claudeCode, .antigravity]
 }
 
 // MARK: - Effective catalog (built-ins + user configuration)

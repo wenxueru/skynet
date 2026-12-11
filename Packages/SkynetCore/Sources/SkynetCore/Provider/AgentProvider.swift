@@ -13,6 +13,8 @@ public struct AgentProviderDescriptor: Codable, Hashable, Sendable {
     public enum Kind: String, Codable, Sendable, CaseIterable {
         /// The Codex CLI.
         case codex
+        /// The Antigravity CLI using the Agent Client Protocol.
+        case antigravity
         /// The Claude Code CLI.
         case claudeCode = "claude-code"
         /// A user-configured wrapper that is wire-compatible with the Claude
@@ -25,6 +27,7 @@ public struct AgentProviderDescriptor: Codable, Hashable, Sendable {
         public var defaultExecutableName: String {
             switch self {
             case .codex: return "codex"
+            case .antigravity: return "agy"
             case .claudeCode, .claudeCodeCompatible: return "claude"
             }
         }
@@ -32,6 +35,7 @@ public struct AgentProviderDescriptor: Codable, Hashable, Sendable {
         public var displayName: String {
             switch self {
             case .codex: return "Codex"
+            case .antigravity: return "Antigravity"
             case .claudeCode: return "Claude Code"
             case .claudeCodeCompatible: return "Claude Code-compatible wrapper"
             }
@@ -147,6 +151,12 @@ extension AgentProviderDescriptor {
         }
         if id == .codex, kind != .codex {
             return "The provider id \"codex\" is reserved for the built-in Codex provider."
+        }
+        if id == .antigravity, kind != .antigravity {
+            return "The provider id \"antigravity\" is reserved for the built-in Antigravity provider."
+        }
+        if kind == .antigravity, id != .antigravity {
+            return "Use the provider id \"antigravity\" to configure Antigravity."
         }
         if id == .claudeCode, kind != .claudeCode {
             return "The provider id \"claude-code\" is reserved for the built-in Claude Code provider."

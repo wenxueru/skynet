@@ -6,14 +6,14 @@ struct TranscriptMessageView: View {
     let message: Message
     let imageData: (ImageAttachment) -> Data?
     let onQuote: (String) -> Void
-    @AppStorage(AppPreferenceKey.showTimestamps) private var showTimestamps = true
     @State private var showsActions = false
 
     var body: some View {
+        let isUser = message.origin == .user
         HStack(alignment: .top) {
-            if message.origin == .user { Spacer(minLength: 96) }
-            VStack(alignment: message.origin == .user ? .trailing : .leading, spacing: 8) {
-                VStack(alignment: .leading, spacing: 10) {
+            if isUser { Spacer(minLength: 72) }
+            VStack(alignment: isUser ? .trailing : .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: 8) {
                     ForEach(message.content.indices, id: \.self) { index in
                         TranscriptBlockView(
                             block: message.content[index],
@@ -22,14 +22,15 @@ struct TranscriptMessageView: View {
                         )
                     }
                 }
-                .padding(message.origin == .user ? 14 : 0)
-                .background(message.origin == .user ? Color.accentColor.opacity(0.14) : .clear)
-                .clipShape(.rect(topLeadingRadius: 16, bottomLeadingRadius: 16, bottomTrailingRadius: 5, topTrailingRadius: 16))
+                .font(.system(size: 14))
+                .lineSpacing(3)
+                .padding(.horizontal, isUser ? 13 : 0)
+                .padding(.vertical, isUser ? 10 : 0)
+                .background(isUser ? Color.accentColor.opacity(0.13) : .clear,
+                            in: RoundedRectangle(cornerRadius: 12))
 
                 HStack(spacing: 8) {
-                    if showTimestamps || message.modelID != nil || message.usage?.totalTokens != nil {
-                        MessageMetadata(message: message)
-                    }
+                    MessageMetadata(message: message)
                     Button {
                         showsActions.toggle()
                     } label: {
@@ -53,7 +54,7 @@ struct TranscriptMessageView: View {
             .contextMenu {
                 messageActions
             }
-            if message.origin != .user { Spacer(minLength: 96) }
+            if !isUser { Spacer(minLength: 0) }
         }
     }
 
@@ -79,7 +80,7 @@ private struct MessageMetadata: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            if showTimestamps { Text(message.createdAt, style: .time) }
+            if showTimestamps, message.timestampIsApproximate != true { Text(message.createdAt, style: .time) }
             if let model = message.modelID { Text(model.rawValue) }
             if let tokens = message.usage?.totalTokens { Text("\(tokens.formatted()) tokens") }
         }

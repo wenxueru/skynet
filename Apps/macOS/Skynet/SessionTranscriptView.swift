@@ -23,7 +23,7 @@ struct SessionTranscriptView: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(spacing: 18) {
+                LazyVStack(spacing: 19) {
                     Color.clear
                         .frame(height: 1)
                     ForEach(model.transcriptGroups) { group in
@@ -57,11 +57,11 @@ struct SessionTranscriptView: View {
                             .id("live")
                     }
                     Color.clear.frame(height: 1)
-                        .padding(.bottom, 24)
+                        .padding(.bottom, 16)
                         .id("bottom")
                 }
-                .frame(maxWidth: 860)
-                .padding(.horizontal, 28)
+                .frame(maxWidth: SessionColumn.width)
+                .padding(.horizontal, SessionColumn.inset)
                 .padding(.top, 24)
                 .frame(maxWidth: .infinity)
                 .background {
@@ -77,7 +77,7 @@ struct SessionTranscriptView: View {
                     }
                 }
             }
-            .defaultScrollAnchor(.bottom)
+            .modifier(TranscriptScrollAlignment())
             .coordinateSpace(name: "transcriptScroll")
             .onPreferenceChange(TranscriptVisibleAnchorKey.self) { anchor in
                 guard visibleTranscriptAnchorID != anchor?.id else { return }
@@ -172,9 +172,8 @@ struct SessionTranscriptView: View {
                     ProgressView().controlSize(.small)
                 } else if model.messages.isEmpty, !model.isSelectedSessionRunning {
                     ContentUnavailableView(
-                        "No transcript",
-                        systemImage: "text.bubble",
-                        description: Text("No saved messages yet. Send a message to start the conversation.")
+                        "Start a conversation",
+                        systemImage: "text.bubble"
                     )
                 }
             }
@@ -230,6 +229,17 @@ struct SessionTranscriptView: View {
     }
 }
 
+
+private struct TranscriptScrollAlignment: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 15, *) {
+            content.defaultScrollAnchor(.bottom)
+                .defaultScrollAnchor(.top, for: .alignment)
+        } else {
+            content.defaultScrollAnchor(.bottom)
+        }
+    }
+}
 
 /// Observes the actual clip view: lazy transcript children are not reliable
 /// sources of viewport coordinates when they have been recycled offscreen.

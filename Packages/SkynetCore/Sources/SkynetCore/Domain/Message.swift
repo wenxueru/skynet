@@ -130,6 +130,8 @@ public struct Message: Codable, Hashable, Sendable, Identifiable {
     public var origin: Origin
     public var content: [ContentBlock]
     public var createdAt: Date
+    /// True when replay provides message order without individual timestamps.
+    public var timestampIsApproximate: Bool?
     /// The model that produced this message (agent origin only).
     public var modelID: ModelID?
     public var providerID: ProviderID?
@@ -141,6 +143,7 @@ public struct Message: Codable, Hashable, Sendable, Identifiable {
         origin: Origin,
         content: [ContentBlock],
         createdAt: Date = Date(),
+        timestampIsApproximate: Bool? = nil,
         modelID: ModelID? = nil,
         providerID: ProviderID? = nil,
         usage: TokenUsage? = nil
@@ -150,6 +153,7 @@ public struct Message: Codable, Hashable, Sendable, Identifiable {
         self.origin = origin
         self.content = content
         self.createdAt = createdAt
+        self.timestampIsApproximate = timestampIsApproximate
         self.modelID = modelID
         self.providerID = providerID
         self.usage = usage

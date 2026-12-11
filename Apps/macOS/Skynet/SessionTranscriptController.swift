@@ -11,6 +11,7 @@ final class SessionTranscriptController {
         var record: (SessionID) -> SessionRecord?
         var save: (SessionRecord) -> Void
         var reportError: (String?) -> Void
+        var isSessionRunning: (SessionID) -> Bool = { _ in false }
     }
 
     private struct TranscriptLoadResult: Sendable {
@@ -58,11 +59,13 @@ final class SessionTranscriptController {
         for sessionID: SessionID,
         record transcriptRecord: SessionRecord?,
         preservePagination: Bool,
-        hooks: Hooks
+        hooks: Hooks,
+        antigravityProvider: AgentProviderDescriptor = .antigravity
     ) {
         let loadToken = UUID()
         transcriptLoadToken = loadToken
         transcriptTask?.cancel()
+        let isAntigravity = (transcriptRecord ?? hooks.record(sessionID))?.providerID == .antigravity
         // A refresh can interrupt the initial load before it installs a cursor.
         // Preserve an existing cursor, not an uninitialized empty pagination state.
         let preserveExistingPagination = preservePagination && transcriptCursors[sessionID] != nil
@@ -98,14 +101,53 @@ final class SessionTranscriptController {
             guard let self,
                   !Task.isCancelled,
                   isCurrentTranscriptLoad(loadToken, for: sessionID) else { return }
-            messages = TranscriptMessageMerger.merge(result.messages, messages)
+            // ACP replay uses synthetic timestamps. Once it is visible, local
+            // turn events already arrive directly and cached copies cannot be
+            // reconciled with the replay by time.
+            let hasReplay = isAntigravity && messages.contains { $0.timestampIsApproximate == true }
+            if !hasReplay {
+                messages = TranscriptMessageMerger.merge(result.messages, messages)
+            }
             hooks.reportError(result.errorMessage)
-            if !preserveExistingPagination {
+            if !preserveExistingPagination, !hasReplay {
                 transcriptCacheCursors[sessionID] = result.olderCursor
                 transcriptCursors[sessionID] = result.olderCursor.map(TranscriptCursor.cache)
             }
-            isLoadingTranscript = false
-            if let transcriptRecord {
+            let canReplay = isAntigravity && transcriptRecord?.providerResumeToken != nil
+                && transcriptRecord?.status != .running && !hooks.isSessionRunning(sessionID)
+            isLoadingTranscript = canReplay && messages.isEmpty
+            if let transcriptRecord, canReplay {
+                do {
+                    if let page = try await SessionTranscriptDiscovery.transcriptPage(
+                        for: transcriptRecord, antigravityProvider: antigravityProvider
+                    ),
+                       !page.session.messages.isEmpty {
+                        guard !Task.isCancelled,
+                              isCurrentTranscriptLoad(loadToken, for: sessionID) else { return }
+                        if !hooks.isSessionRunning(sessionID) {
+                            let history = try await Self.persistableMessagesInBackground(
+                                page.session.messages, store: store
+                            )
+                            guard !Task.isCancelled,
+                                  isCurrentTranscriptLoad(loadToken, for: sessionID) else { return }
+                            if !hooks.isSessionRunning(sessionID),
+                               let current = hooks.record(sessionID), current.status != .running,
+                               current.providerResumeToken == transcriptRecord.providerResumeToken,
+                               current.updatedAt <= transcriptRecord.updatedAt {
+                                messages = history
+                                transcriptCacheCursors[sessionID] = nil
+                                transcriptCursors[sessionID] = nil
+                            }
+                        }
+                    }
+                } catch {
+                    guard !Task.isCancelled,
+                          isCurrentTranscriptLoad(loadToken, for: sessionID) else { return }
+                    if !hooks.isSessionRunning(sessionID) {
+                        hooks.reportError("Session history could not be fully loaded: \(error.localizedDescription)")
+                    }
+                }
+            } else if let transcriptRecord, !isAntigravity {
                 do {
                     if let page = try await SessionTranscriptDiscovery.transcriptPage(for: transcriptRecord) {
                         guard !Task.isCancelled,
@@ -148,6 +190,7 @@ final class SessionTranscriptController {
             }
             guard !Task.isCancelled,
                   isCurrentTranscriptLoad(loadToken, for: sessionID) else { return }
+            isLoadingTranscript = false
             transcriptTask = nil
         }
     }
@@ -244,7 +287,8 @@ final class SessionTranscriptController {
             let page = try await Task.detached(priority: .userInitiated) {
                 try store.loadMessagesPage(for: sessionID, before: cacheCursor)
             }.value
-            guard isCurrentTranscriptLoad(loadToken, for: sessionID) else { return false }
+            guard isCurrentTranscriptLoad(loadToken, for: sessionID),
+                  transcriptCacheCursors[sessionID] == cacheCursor else { return false }
             let hasNewMessages = !TranscriptMessageMerger.messagesNotIn(
                 page.messages, comparedTo: messages
             ).isEmpty

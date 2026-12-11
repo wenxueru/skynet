@@ -7,9 +7,16 @@ enum SessionTranscriptDiscovery {
     static var page: SessionTranscriptPage?
     static var delay: Duration = .zero
     static var calls = 0
+    static var completedCalls = 0
+    static var lastAntigravityProvider: AgentProviderDescriptor?
 
-    static func transcriptPage(for record: SessionRecord, before: Int64? = nil) async throws -> SessionTranscriptPage? {
+    static func transcriptPage(
+        for record: SessionRecord, before: Int64? = nil,
+        antigravityProvider: AgentProviderDescriptor = .antigravity
+    ) async throws -> SessionTranscriptPage? {
         calls += 1
+        lastAntigravityProvider = antigravityProvider
+        defer { completedCalls += 1 }
         let captured = page
         // Intentionally ignores cancellation, exercising the generation guard.
         try? await Task.sleep(for: delay)
@@ -39,6 +46,7 @@ enum SessionCoordinationRegression {
     @MainActor
     static func main() async throws {
         try await history()
+        try await antigravityReplay()
         try await connectivity()
         try registry()
         try library()
@@ -99,6 +107,68 @@ enum SessionCoordinationRegression {
         try await eventually("provider refresh updates cache") { controller.messages.contains { $0.id == imported.id } }
         try require(try store.loadMessages(for: record.id).contains { $0.id == imported.id }, "provider reply persisted")
         print("PASS: history cache, pagination, refresh and selection generation")
+    }
+
+    @MainActor
+    static func antigravityReplay() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("skynet-acp-replay-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try JSONDiskStore(rootURL: root)
+        let record = SessionRecord(
+            projectID: ProjectID(), providerID: .antigravity,
+            workingDirectory: "/fixture/project", providerResumeToken: "fixture-history"
+        )
+        let first = Message(origin: .user, content: [.text("repeated request")], createdAt: .distantPast)
+        try store.appendMessage(first, to: record.id)
+        let replay = [Message(origin: .user, content: first.content, timestampIsApproximate: true),
+                      Message(origin: .agent, content: [.text("first reply")], timestampIsApproximate: true),
+                      Message(origin: .user, content: first.content, timestampIsApproximate: true)]
+        SessionTranscriptDiscovery.page = SessionTranscriptPage(session: DiscoveredSession(
+            providerID: .antigravity, providerSessionID: "fixture-history", title: "Fixture",
+            workingDirectory: record.workingDirectory, modelID: nil,
+            createdAt: record.createdAt, updatedAt: record.updatedAt, messages: replay
+        ), olderCursor: nil)
+        var configuredProvider = AgentProviderDescriptor.antigravity
+        configuredProvider.executable = "/fixture/custom-agy"
+        var running = false
+        var cacheLoads = 0
+        let hooks = SessionTranscriptController.Hooks(
+            record: { $0 == record.id ? record : nil }, save: { _ in },
+            reportError: { _ in cacheLoads += 1 },
+            isSessionRunning: { $0 == record.id && running }
+        )
+        let controller = SessionTranscriptController(store: store)
+        controller.selectedSessionID = record.id
+        controller.load(for: record.id, record: record, preservePagination: false,
+                        hooks: hooks, antigravityProvider: configuredProvider)
+        try await eventually("ACP replay preserves repeated turns") { controller.messages == replay }
+        try require(SessionTranscriptDiscovery.lastAntigravityProvider == configuredProvider,
+                    "ACP history uses the configured provider")
+
+        let calls = SessionTranscriptDiscovery.calls
+        SessionTranscriptDiscovery.delay = .milliseconds(100)
+        controller.load(for: record.id, record: record, preservePagination: true, hooks: hooks)
+        try await eventually("ACP refresh begins") { SessionTranscriptDiscovery.calls > calls }
+        try require(controller.messages == replay, "refresh does not mix cached rows with timestamp-free replay")
+
+        running = true
+        let newMessage = Message(origin: .user, content: [.text("live turn")])
+        controller.messages.append(newMessage)
+        let completed = SessionTranscriptDiscovery.completedCalls
+        try await eventually("in-flight ACP refresh finishes") {
+            SessionTranscriptDiscovery.completedCalls > completed
+        }
+        try await Task.sleep(for: .milliseconds(50))
+        try require(controller.messages == replay + [newMessage],
+                    "in-flight ACP replay cannot overwrite an active turn")
+        let activeCacheLoads = cacheLoads
+        let activeCalls = SessionTranscriptDiscovery.calls
+        controller.load(for: record.id, record: record, preservePagination: true, hooks: hooks)
+        try await eventually("ACP refresh reads local cache during an active turn") { cacheLoads > activeCacheLoads }
+        try require(SessionTranscriptDiscovery.calls == activeCalls,
+                    "an active turn prevents opening another ACP connection for replay")
+        try require(try store.loadMessages(for: record.id) == [first], "replay leaves the local turn log intact")
+        print("PASS: configured ACP replay, repeated turns and live response protection")
     }
 
     @MainActor

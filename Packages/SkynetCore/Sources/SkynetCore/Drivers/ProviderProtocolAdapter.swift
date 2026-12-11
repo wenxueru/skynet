@@ -86,8 +86,10 @@ public enum ProviderProtocolAdapters {
     /// here.
     public static func adapter(
         for kind: AgentProviderDescriptor.Kind
-    ) -> any ProviderProtocolAdapter {
+    ) -> (any ProviderProtocolAdapter)? {
         switch kind {
+        case .antigravity:
+            return nil // ACP owns the bidirectional turn lifecycle.
         case .codex:
             return CodexAdapter()
         case .claudeCode, .claudeCodeCompatible:

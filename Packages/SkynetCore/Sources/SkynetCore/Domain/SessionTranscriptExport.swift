@@ -92,7 +92,9 @@ public enum SessionTranscriptExport {
                     blocks.append("Tool \(isError ? "error" : "result"):\n\n```text\n\(content)\n```")
                 }
             }
-            sections.append("## \(message.origin.rawValue.capitalized) · \(message.createdAt.ISO8601Format())\n\n\(blocks.joined(separator: "\n\n"))")
+            let timestamp = message.timestampIsApproximate == true
+                ? "" : " · \(message.createdAt.ISO8601Format())"
+            sections.append("## \(message.origin.rawValue.capitalized)\(timestamp)\n\n\(blocks.joined(separator: "\n\n"))")
         }
         return sections.joined(separator: "\n\n") + "\n"
     }

@@ -26,13 +26,13 @@ FILENAME==ARGV[1] && /^    init\(\) \{/ {
 }
 FILENAME==ARGV[1] && /^    var selectedProject:/ {skipping=0}
 !skipping {print}
-' Apps/macOS/Skynet/AppModel.swift Design/ReadmeDemo.swift > "$demo_dir/DemoModel.swift"
-sources=(Apps/macOS/Skynet/*.swift)
+' Apps/macOS/Skynet/AppModel.swift Demos/ReadmeDemo.swift > "$demo_dir/DemoModel.swift"
+sources=(Apps/macOS/Skynet/**/*.swift)
 sources=(${sources:#*/AppModel.swift})
 sources=(${sources:#*/SkynetMacApp.swift})
 xcrun swiftc -swift-version 5 -parse-as-library -target "$(uname -m)-apple-macos14.0" \
     -I "$core_bin/Modules" -module-cache-path "$demo_dir/ModuleCache" \
-    "${sources[@]}" "$demo_dir/DemoModel.swift" Design/DemoImage.swift "$core_bin"/SkynetCore.build/*.o \
+    "${sources[@]}" "$demo_dir/DemoModel.swift" Demos/DemoImage.swift "$core_bin"/SkynetCore.build/*.o \
     "$core_bin"/SkynetMobile.build/*.o \
     -o "$bundle/MacOS/SkynetReadmeDemo"
 if [[ ${SKYNET_DEMO_BUILD_ONLY:-0} == 1 ]]; then

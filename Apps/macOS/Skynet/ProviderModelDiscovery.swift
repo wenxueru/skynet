@@ -22,7 +22,7 @@ enum ProviderModelDiscovery {
             }
         case .claudeCode:
             return Catalog(models: ModelCatalog.claudeCodeSnapshot.models)
-        case .claudeCodeCompatible:
+        case .claudeCodeCompatible, .antigravity:
             return Catalog()
         }
     }

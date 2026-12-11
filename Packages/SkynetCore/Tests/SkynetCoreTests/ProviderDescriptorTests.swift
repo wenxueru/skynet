@@ -9,12 +9,13 @@ struct AgentProviderDescriptorTests {
             #expect(provider.validationProblem() == nil)
             try provider.validate()
         }
-        #expect(AgentProviderDescriptor.builtIns.map(\.id) == [.codex, .claudeCode])
+        #expect(AgentProviderDescriptor.builtIns.map(\.id) == [.codex, .claudeCode, .antigravity])
     }
 
     @Test func builtInDefaultExecutables() {
         #expect(AgentProviderDescriptor.codex.resolvedExecutableName == "codex")
         #expect(AgentProviderDescriptor.claudeCode.resolvedExecutableName == "claude")
+        #expect(AgentProviderDescriptor.antigravity.resolvedExecutableName == "agy")
     }
 
     @Test func validationRejectsEmptyIdentifiers() {
@@ -47,6 +48,16 @@ struct AgentProviderDescriptorTests {
             displayName: "Not Claude Code"
         )
         #expect(claudeImpostor.validationProblem()?.contains("reserved") == true)
+
+        let antigravityImpostor = AgentProviderDescriptor(
+            id: .antigravity, kind: .codex, displayName: "Not Antigravity"
+        )
+        #expect(antigravityImpostor.validationProblem()?.contains("reserved") == true)
+
+        let unrecognizedAntigravity = AgentProviderDescriptor(
+            id: ProviderID("agy-custom"), kind: .antigravity, displayName: "Antigravity"
+        )
+        #expect(unrecognizedAntigravity.validationProblem()?.contains("\"antigravity\"") == true)
     }
 
     @Test func claudeCompatibleWrappersNeedAnExecutable() {
@@ -167,7 +178,7 @@ struct AgentProviderDescriptorTests {
 struct ProviderCatalogTests {
     @Test func builtInsOnlyWhenNothingConfigured() throws {
         let catalog = try ProviderCatalog.effective(userConfigured: [])
-        #expect(catalog.providers.map(\.id) == [.codex, .claudeCode])
+        #expect(catalog.providers.map(\.id) == [.codex, .claudeCode, .antigravity])
         #expect(catalog.provider(with: .codex)?.kind == .codex)
     }
 
@@ -179,7 +190,7 @@ struct ProviderCatalogTests {
             executable: "/opt/codex/codex"
         )
         let catalog = try ProviderCatalog.effective(userConfigured: [customCodex])
-        #expect(catalog.providers.count == 2)
+        #expect(catalog.providers.count == 3)
         #expect(catalog.provider(with: .codex)?.executable == "/opt/codex/codex")
     }
 
@@ -191,7 +202,7 @@ struct ProviderCatalogTests {
             executable: "/opt/team/agent"
         )
         let catalog = try ProviderCatalog.effective(userConfigured: [wrapper])
-        #expect(catalog.providers.map(\.id) == [.codex, .claudeCode, ProviderID("team-wrapper")])
+        #expect(catalog.providers.map(\.id) == [.codex, .claudeCode, .antigravity, ProviderID("team-wrapper")])
     }
 
     @Test func invalidUserConfigurationThrows() {

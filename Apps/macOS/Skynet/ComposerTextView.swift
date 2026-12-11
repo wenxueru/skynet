@@ -34,6 +34,9 @@ struct ComposerTextView: NSViewRepresentable {
         view.isRichText = false
         view.allowsUndo = true
         view.textContainerInset = NSSize(width: 4, height: 7)
+        view.setAccessibilityLabel("Message")
+        view.isVerticallyResizable = true
+        view.autoresizingMask = [.width]
         view.textContainer?.widthTracksTextView = true
         view.registerForDraggedTypes([.fileURL, .png, .tiff])
         scroll.documentView = view

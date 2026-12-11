@@ -38,6 +38,8 @@ enum SessionDiscoveryRegistry {
         }
         for snapshot in snapshots {
             var importedKeys = Set<DiscoverySessionKey>()
+            var updatedProjects = projects
+            var imports: [(key: DiscoverySessionKey, session: DiscoveredSession, project: Project)] = []
             for discovered in snapshot.sessions.sorted(by: { $0.updatedAt > $1.updatedAt }) {
                 let key = DiscoverySessionKey(
                     backendID: snapshot.machine.id,
@@ -48,10 +50,19 @@ enum SessionDiscoveryRegistry {
                       !deletedKeys.contains(key) else { continue }
                 let project = project(
                     for: discovered.workingDirectory,
-                    backendID: snapshot.machine.id, projects: &projects
+                    backendID: snapshot.machine.id, projects: &updatedProjects
                 )
+                imports.append((key, discovered, project))
+            }
+            // Persist new project IDs before session files can reference them.
+            if updatedProjects.count != projects.count {
+                try store.saveProjects(updatedProjects)
+                projects = updatedProjects
+            }
+            for (key, discovered, project) in imports {
                 let existingIndex = sessionIndexes[key]
-                var record = existingIndex.map { sessions[$0] } ?? SessionRecord(
+                let existing = existingIndex.map { sessions[$0] }
+                var record = existing ?? SessionRecord(
                     projectID: project.id,
                     providerID: discovered.providerID,
                     modelID: discovered.modelID,
@@ -100,6 +111,7 @@ enum SessionDiscoveryRegistry {
                     let messages = try SessionTranscriptController.persistableMessages(discovered.messages, store: store)
                     try store.replaceMessages(messages, for: record.id)
                 }
+                guard record != existing else { continue }
                 try store.saveSession(record)
                 if let existingIndex {
                     sessions[existingIndex] = record
@@ -109,7 +121,6 @@ enum SessionDiscoveryRegistry {
                 }
             }
         }
-        try store.saveProjects(projects)
         sessions.sort { $0.updatedAt > $1.updatedAt }
     }
 

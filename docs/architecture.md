@@ -1,5 +1,7 @@
 # 架构边界
 
+简体中文 · [English](architecture.en.md) · [返回 README](../README.zh-CN.md)
+
 ## 平台与执行
 
 - macOS 通过 LocalProcessBackend / SSHBackend 运行 CLI。
@@ -11,8 +13,8 @@
   发送去重记录先持久化再执行；确认失败不自动重发。手机队列仅在当前界面生命周期保留。
   MobileSessionProjection 只做有界转录/元数据映射；MobileDispatchLedger 独立管理
   pending/accepted 持久化。控制器不承载转换细节，二者不接管授权或轮次状态机。
-- provider 协议与执行地点独立。Codex、Claude 各有适配器；自定义 executable
-  通过配置使用 Claude-Code-compatible 协议，不为每个品牌增加适配层。
+- Provider 协议与执行地点独立。Codex、Claude Code 和 Antigravity 各有适配器。
+  自定义可执行文件可以配置为使用 Claude Code 兼容协议。
 - AgentSession 拥有一次会话的执行、事件归一化和转录持久化。
 
 ## Codex 职责
@@ -29,8 +31,21 @@
 目录查询与线程操作共用 RPC，不互相依赖。主轮次、一次性 RPC 和 Side chat
 只共享稳定协议规则，不合并不同的生命周期、所有权或取消状态机。
 
+## Antigravity 职责
+
+- `AntigravityACP` 通过标准输入和输出连接 `agy acp`。会话发现、历史读取和运行轮次
+  使用同一份 Provider 配置，标准的本机或 SSH 后端负责启动进程。
+- 续聊使用原有会话 ID。Provider 支持时调用 `session/resume`，否则在支持会话加载时
+  通过 `session/load` 恢复原会话。权限请求沿用 Skynet 的审批规则。
+- 历史通过 `session/load` 一次完整回放，读取超时为 15 秒。界面和导出标记或省略近似时间，离线时可以查看
+  Skynet 已在本机记录的消息。
+
 ## macOS 会话界面
 
+- ContentView 组装分栏、会话详情和全局搜索，连接搜索动作与侧栏。
+- Features/Sidebar 下的 SessionSidebar 管理会话列表、选择和项目操作。SidebarControls
+  管理新建入口、视图和机器筛选。
+- Features/Search 下的 SkynetSearchPalette 管理搜索范围、结果和键盘选择。
 - SessionDetailView：标题、工具面板、审批呈现和页面组装。
 - SessionComposerView：草稿保存/恢复、补全、附件、模型控制和提交队列入口。
   内容插槽保留模型浮层对整个会话的覆盖，不重建会话级组件来切换草稿。

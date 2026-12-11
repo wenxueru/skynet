@@ -13,7 +13,7 @@ targets:
       - path: ../Apps/iOS/Skynet
         excludes:
           - App/SkynetApp.swift
-      - path: ../Design
+      - path: ../Demos
         includes:
           - iOSReadmeDemo.swift
     dependencies:

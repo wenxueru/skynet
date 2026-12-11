@@ -225,6 +225,7 @@ struct IntegratedTerminalView: View {
         return switch kind {
         case .codex: "/side"
         case .claudeCode, .claudeCodeCompatible: "/btw"
+        case .antigravity: "/btw"
         }
     }
 }

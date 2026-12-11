@@ -39,11 +39,15 @@ final class AppModel {
     var liveThinking = ""
     var liveStatusText: String?
     var liveTools: [LiveTool] = []
-    var searchText = ""
     var isRunning = false
     var isSelectedSessionRunning: Bool {
         isRunning && selectedSessionID == activeTurnSessionID
     }
+    func isSessionRunning(_ session: SessionRecord) -> Bool {
+        session.id == activeTurnSessionID || session.id == scheduledDispatchSessionID
+            || session.status == .running
+    }
+
     var hasSelectedSessionActivity: Bool {
         selectedSessionID != nil && selectedSessionID == liveSessionID
     }
@@ -81,9 +85,11 @@ final class AppModel {
     private let transcript: SessionTranscriptController
     private var activeSession: AgentSession?
     private var activeTurnSessionID: SessionID?
+    private var transcriptWaitingForTurn: SessionID?
     private var liveSessionID: SessionID?
     private var streamTask: Task<Void, Never>?
     private var discoveryTask: Task<Void, Never>?
+    private var pendingSessionChanges: Set<SessionID> = []
     private let permissionController = SessionPermissionController()
     private var pendingPermissionSessionID: SessionID? { permissionController.pendingPermissionSessionID }
     private var permissionRequestToken: UUID? { permissionController.permissionRequestToken }
@@ -136,6 +142,16 @@ final class AppModel {
 
     var selectedSession: SessionRecord? {
         sessions.first { $0.id == selectedSessionID }
+    }
+
+    var isSelectedSessionChanging: Bool {
+        selectedSessionID.map(isSessionChanging) ?? false
+    }
+
+    func isSessionChanging(_ id: SessionID) -> Bool { pendingSessionChanges.contains(id) }
+
+    private var antigravityProvider: AgentProviderDescriptor {
+        providers.first { $0.id == .antigravity } ?? .antigravity
     }
 
     var mobileActiveSessionID: SessionID? { activeTurnSessionID ?? scheduledDispatchSessionID }
@@ -207,12 +223,8 @@ final class AppModel {
         machines.filter { !disabledMachineIDs.contains($0.id) }
     }
 
-    private var normalizedSearchText: String {
-        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
     var filteredProjects: [Project] {
-        SessionLibraryQuery.projects(projects, sessions: sessions, query: normalizedSearchText)
+        SessionLibraryQuery.projects(projects, sessions: sessions, query: "")
     }
 
     func sessions(for project: Project) -> [SessionRecord] {
@@ -220,11 +232,7 @@ final class AppModel {
     }
 
     func filteredSessions(for project: Project) -> [SessionRecord] {
-        SessionLibraryQuery.sessions(sessions, in: project, query: normalizedSearchText)
-    }
-
-    func filteredProjects(for machine: DiscoveredMachine) -> [Project] {
-        filteredProjects.filter { backendID(for: $0) == machine.id }
+        SessionLibraryQuery.sessions(sessions, in: project, query: "")
     }
 
     func backendID(for project: Project) -> BackendID {
@@ -242,13 +250,17 @@ final class AppModel {
         discoveryTask?.cancel()
         discoveryTask = Task { [weak self] in
             guard let self else { return }
-            let snapshots = await MacSessionDiscovery.discover(excluding: self.disabledMachineIDs)
-            guard !Task.isCancelled else { return }
-            do {
-                try mergeDiscovery(snapshots)
-            } catch {
-                errorMessage = error.localizedDescription
+            let status = await MacSessionDiscovery.discover(
+                excluding: disabledMachineIDs, antigravityProvider: antigravityProvider
+            ) { [weak self] snapshot in
+                guard !Task.isCancelled else { return }
+                self?.applyDiscoverySnapshot(snapshot)
             }
+            guard !Task.isCancelled else { return }
+            machines = status.map(\.machine)
+            machineErrors = Dictionary(uniqueKeysWithValues: status.compactMap { item in
+                item.error.map { (item.machine.id, $0) }
+            })
             isDiscovering = false
             discoveryTask = nil
         }
@@ -273,19 +285,19 @@ final class AppModel {
                let rawID = UserDefaults.standard.string(forKey: AppPreferenceKey.selectedSession),
                let uuid = UUID(uuidString: rawID),
                let session = sessions.first(where: { $0.id == SessionID(uuid) && $0.isArchived != true }),
-               projects.contains(where: { $0.id == session.projectID }) {
+               session.projectID == nil || projects.contains(where: { $0.id == session.projectID }) {
                 selectedProjectID = session.projectID
                 selectedSessionID = session.id
             }
-            if selectedProjectID == nil,
+            if selectedSessionID == nil, selectedProjectID == nil,
                let rawID = UserDefaults.standard.string(forKey: AppPreferenceKey.selectedProject),
                let uuid = UUID(uuidString: rawID),
                projects.contains(where: { $0.id == ProjectID(uuid) }) {
                 selectedProjectID = ProjectID(uuid)
             }
-            if selectedProjectID == nil { selectedProjectID = projects.first?.id }
+            if selectedSessionID == nil, selectedProjectID == nil { selectedProjectID = projects.first?.id }
             if selectedSessionID == nil, let project = selectedProject {
-                selectedSessionID = sessions(for: project).first?.id
+                selectedSessionID = filteredSessions(for: project).first?.id
             }
             if let selectedSessionID {
                 loadQueue(for: selectedSessionID)
@@ -374,8 +386,7 @@ final class AppModel {
     }
 
     func forkSession(_ source: SessionRecord) async {
-        guard !(isRunning && selectedSessionID == source.id),
-              source.status != .running else {
+        guard !isSessionRunning(source), !pendingSessionChanges.contains(source.id) else {
             errorMessage = "Stop the session before forking it."
             return
         }
@@ -412,7 +423,7 @@ final class AppModel {
             case .claudeCode:
                 child.providerResumeToken = nil
                 child.forkSourceToken = sourceID
-            case .claudeCodeCompatible, nil:
+            case .antigravity, .claudeCodeCompatible, nil:
                 throw SkynetError.executionFailed(
                     reason: "Forking is not verified for this provider."
                 )
@@ -440,7 +451,7 @@ final class AppModel {
                 repeat {
                     try Task.checkCancellation()
                     guard let page = try await SessionTranscriptDiscovery.transcriptPage(
-                        for: session, before: cursor
+                        for: session, before: cursor, antigravityProvider: antigravityProvider
                     ) else { break }
                     providerMessages.append(contentsOf: page.session.messages)
                     if let next = page.olderCursor, let cursor, next >= cursor {
@@ -448,11 +459,12 @@ final class AppModel {
                     }
                     cursor = page.olderCursor
                 } while cursor != nil
-                let history = providerMessages
+                let messages = session.providerID == .antigravity && !providerMessages.isEmpty
+                    ? providerMessages : TranscriptMessageMerger.merge(cachedMessages, providerMessages)
                 let data = try await Task.detached(priority: .userInitiated) {
                     try SessionTranscriptExport.data(
                         session: session,
-                        messages: TranscriptMessageMerger.merge(cachedMessages, history),
+                        messages: messages,
                         format: format,
                         loadBlob: { try store.loadBlob($0) }
                     )
@@ -474,7 +486,7 @@ final class AppModel {
         transcript.clear()
         selectedSessionID = nil
         queuedPrompts = []
-        resetLiveState()
+        if !isRunning { resetLiveState() }
     }
 
     @discardableResult
@@ -487,13 +499,17 @@ final class AppModel {
         })
         var deletable: [SessionRecord] = []
         for session in targets {
-            if (isRunning && activeTurnSessionID == session.id)
-                || scheduledDispatchSessionID == session.id {
+            if activeTurnSessionID == session.id || scheduledDispatchSessionID == session.id {
                 failures.append("Stop \(session.title ?? "the running session") before deleting it.")
+                continue
+            }
+            guard pendingSessionChanges.insert(session.id).inserted else {
+                failures.append("\(session.title ?? "Session"): Another session change is in progress.")
                 continue
             }
             deletable.append(session)
         }
+        defer { pendingSessionChanges.subtract(deletable.map(\.id)) }
 
         // Provider-owned deletions each launch a CLI/app-server process. Run a
         // small number concurrently so multi-select doesn't pay the full
@@ -549,6 +565,8 @@ final class AppModel {
                         backend: executionBackend(for: session),
                         environment: provider?.environment ?? [:]
                     )
+                case .antigravity:
+                    throw SkynetError.executionFailed(reason: "Delete Antigravity sessions in the provider.")
                 case nil:
                     throw SkynetError.executionFailed(reason: "The session provider is unavailable.")
                 }
@@ -564,7 +582,7 @@ final class AppModel {
     @discardableResult
     private func removeCachedSessions(_ ids: Set<SessionID>) -> Bool {
         guard !ids.isEmpty else { return true }
-        if isRunning, let selectedSessionID, ids.contains(selectedSessionID) {
+        if let activeTurnSessionID, ids.contains(activeTurnSessionID) {
             errorMessage = "Stop the running session before deleting it."
             return false
         }
@@ -645,16 +663,22 @@ final class AppModel {
         guard let store else { return [] }
         var changed: Set<SessionID> = []
         var failures: [String] = []
-        for session in sessions where ids.contains(session.id) {
-            if isRunning && selectedSessionID == session.id {
+        let targetIDs = sessions.map(\.id).filter(ids.contains)
+        for id in targetIDs {
+            guard let session = sessions.first(where: { $0.id == id }),
+                  (session.isArchived == true) != archived else { continue }
+            if activeTurnSessionID == id || scheduledDispatchSessionID == id {
                 failures.append("Stop \(session.title ?? "the running session") before changing its archive state.")
                 continue
             }
+            guard pendingSessionChanges.insert(id).inserted else {
+                failures.append("\(session.title ?? "Session"): Another session change is in progress.")
+                continue
+            }
+            defer { pendingSessionChanges.remove(id) }
             do {
                 if archived && session.providerID != .codex {
-                    throw SkynetError.executionFailed(
-                        reason: "Claude Code CLI does not expose a native session archive operation."
-                    )
+                    throw SkynetError.executionFailed(reason: "Native session archive is available for Codex sessions.")
                 }
                 if session.providerID == .codex && (archived || session.archivedInProvider == true) {
                     guard let threadID = session.providerResumeToken else {
@@ -718,12 +742,16 @@ final class AppModel {
 
     func removeProject(_ project: Project) {
         let ids = Set(sessions(for: project).map(\.id))
-        if isRunning, let selectedSessionID, ids.contains(selectedSessionID) {
+        if let activeTurnSessionID, ids.contains(activeTurnSessionID) {
             errorMessage = "Stop the running session before removing its project."
             return
         }
         if let scheduledDispatchSessionID, ids.contains(scheduledDispatchSessionID) {
             errorMessage = "Wait for the scheduled message to finish before removing its project."
+            return
+        }
+        guard pendingSessionChanges.isDisjoint(with: ids) else {
+            errorMessage = "Wait for the session change to finish before removing its project."
             return
         }
         guard removeCachedSessions(ids) else { return }
@@ -1076,6 +1104,12 @@ final class AppModel {
         composerStorage.queueEntries(for: sessionID)
     }
 
+    func nextScheduledMessage(for sessionID: SessionID) -> Date? {
+        guard scheduledQueueSessionIDs.contains(sessionID) else { return nil }
+        let entries = selectedSessionID == sessionID ? queuedPrompts : queueEntries(for: sessionID)
+        return entries.compactMap { $0.dispatchStartedAt == nil ? $0.scheduledAt : nil }.min()
+    }
+
     private func persistQueue(_ entries: [QueuedPrompt], for sessionID: SessionID) throws {
         try composerStorage.persistQueue(entries, for: sessionID)
         if entries.contains(where: { $0.scheduledAt != nil && $0.dispatchStartedAt == nil }) {
@@ -1108,8 +1142,8 @@ final class AppModel {
         guard scheduledDispatch == nil, !isRunning, let store else { return }
         let now = Date()
         let due = sessions.compactMap { record -> (SessionRecord, QueuedPrompt)? in
-            guard scheduledQueueSessionIDs.contains(record.id) else { return nil }
-            guard !(selectedSessionID == record.id && isRunning), record.status != .running,
+            guard scheduledQueueSessionIDs.contains(record.id), !pendingSessionChanges.contains(record.id),
+                  record.isArchived != true, record.status != .running,
                   let entry = queueEntries(for: record.id).first(where: {
                       ($0.scheduledAt ?? .distantFuture) <= now && $0.dispatchStartedAt == nil
                   }) else { return nil }
@@ -1197,6 +1231,10 @@ final class AppModel {
               mobileRecord: SessionRecord? = nil, mobileAttachments: [ImageAttachment]? = nil) {
         guard !isRunning, let store, let record = mobileRecord ?? selectedSession,
               let provider = providers.first(where: { $0.id == record.providerID }) else { return }
+        guard !pendingSessionChanges.contains(record.id), record.isArchived != true else {
+            errorMessage = "This session is archived or has a change in progress."
+            return
+        }
         guard scheduledDispatchSessionID != record.id else {
             errorMessage = "A scheduled message is already sending in this session."
             return
@@ -1232,22 +1270,30 @@ final class AppModel {
                 } else if completedTurn, !Task.isCancelled {
                     sendNextQueued(for: record.id)
                 }
+                if transcriptWaitingForTurn == record.id, activeTurnSessionID != record.id {
+                    transcriptWaitingForTurn = nil
+                    if selectedSessionID == record.id {
+                        loadTranscript(for: record.id, preservePagination: true)
+                    }
+                }
             }
             do {
                 try Task.checkCancellation()
+                let permissionEffect = record.permissionEffect ?? .ask
+                let presentsPermissions = switch provider.kind {
+                case .codex: record.codexApprovalMode == .manual
+                case .claudeCode, .claudeCodeCompatible:
+                    record.claudePermissionMode == .manual
+                        || (record.claudePermissionMode == nil && record.permissionEffect == .ask)
+                case .antigravity: permissionEffect == .ask
+                }
                 let executor = try SessionTurnExecutor(
                     record: record,
                     configuration: .init(
                         provider: provider,
                         backend: executionBackend(for: record),
-                        permissions: PermissionPolicy(
-                            defaultEffect: record.permissionEffect ?? .ask
-                        ),
-                        permissionResponder: record.codexApprovalMode == .manual
-                            || ((provider.kind == .claudeCode || provider.kind == .claudeCodeCompatible)
-                                && record.claudePermissionMode == .manual)
-                            || (provider.kind != .codex && record.claudePermissionMode == nil
-                                && record.permissionEffect == .ask)
+                        permissions: PermissionPolicy(defaultEffect: permissionEffect),
+                        permissionResponder: presentsPermissions
                             ? AppPermissionResponder { [weak self] request in
                                 guard let self else {
                                     return PermissionResponse(
@@ -1444,24 +1490,41 @@ final class AppModel {
         sessions.sort { $0.updatedAt > $1.updatedAt }
     }
 
-    private func mergeDiscovery(_ snapshots: [MachineSessionSnapshot]) throws {
-        guard let store else { return }
-        machines = snapshots.map(\.machine)
-        machineErrors = Dictionary(
-            uniqueKeysWithValues: snapshots.compactMap { snapshot in
-                snapshot.error.map { (snapshot.machine.id, $0) }
-            }
-        )
-
-        try SessionDiscoveryRegistry.merge(
-            snapshots, projects: &projects, sessions: &sessions,
-            deletedKeys: deletedDiscoveryKeys, selectedSessionID: selectedSessionID, store: store
-        )
-        if selectedProjectID == nil {
-            selectedProjectID = projects.first?.id
+    private func applyDiscoverySnapshot(_ snapshot: MachineSessionSnapshot) {
+        guard !disabledMachineIDs.contains(snapshot.machine.id) else { return }
+        if !machines.contains(where: { $0.id == snapshot.machine.id }) {
+            machines.append(snapshot.machine)
         }
-        if let selectedSessionID, !isLoadingOlderTranscript {
-            loadTranscript(for: selectedSessionID, preservePagination: true)
+        if let error = snapshot.error { machineErrors[snapshot.machine.id] = error }
+        guard let store, !snapshot.sessions.isEmpty else { return }
+        let active = sessions.filter {
+            ($0.backendID ?? DiscoveredMachine.local.id) == snapshot.machine.id
+                && ($0.id == activeTurnSessionID || $0.id == scheduledDispatchSessionID)
+        }
+        let discovered = snapshot.sessions.filter { candidate in
+            !active.contains { record in
+                record.providerID == candidate.providerID
+                    && (record.providerResumeToken == nil
+                        || record.providerResumeToken == candidate.providerSessionID)
+            }
+        }
+        guard !discovered.isEmpty else { return }
+        let selected = selectedSession
+        do {
+            try SessionDiscoveryRegistry.merge(
+                [MachineSessionSnapshot(machine: snapshot.machine, sessions: discovered, error: snapshot.error)],
+                projects: &projects, sessions: &sessions,
+                deletedKeys: deletedDiscoveryKeys, selectedSessionID: selectedSessionID, store: store
+            )
+            if selectedSessionID == nil, selectedProjectID == nil {
+                selectedProjectID = projects.first?.id
+            }
+            if let selected, !isLoadingOlderTranscript,
+               selected.id == selectedSessionID, selected != selectedSession {
+                loadTranscript(for: selected.id, preservePagination: true)
+            }
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 
@@ -1492,7 +1555,11 @@ final class AppModel {
         .init(
             record: { [weak self] id in self?.sessions.first { $0.id == id } },
             save: { [weak self] in self?.save($0) },
-            reportError: { [weak self] in self?.errorMessage = $0 }
+            reportError: { [weak self] in self?.errorMessage = $0 },
+            isSessionRunning: { [weak self] id in
+                guard let self, let session = self.sessions.first(where: { $0.id == id }) else { return false }
+                return self.isSessionRunning(session)
+            }
         )
     }
 
@@ -1507,8 +1574,13 @@ final class AppModel {
                 && ($0.backendID == DiscoveredMachine.local.id
                     || $0.backendID?.rawValue.hasPrefix("ssh:") == true)
         } : nil
+        if record?.providerID == .antigravity, activeTurnSessionID == sessionID,
+           !messages.contains(where: { $0.timestampIsApproximate == true }) {
+            transcriptWaitingForTurn = sessionID
+        }
         transcript.load(for: sessionID, record: record,
-                        preservePagination: preservePagination, hooks: transcriptHooks)
+                        preservePagination: preservePagination, hooks: transcriptHooks,
+                        antigravityProvider: antigravityProvider)
     }
 
     func loadOlderTranscript() async {
