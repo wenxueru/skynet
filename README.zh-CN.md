@@ -17,9 +17,7 @@
 <p align="center">
   <a href="#演示">演示</a> ·
   <a href="#功能">功能</a> ·
-  <a href="#快速开始">快速开始</a> ·
-  <a href="#antigravity-cli">接入 Antigravity</a> ·
-  <a href="docs/architecture.md">架构</a>
+  <a href="#快速开始">快速开始</a>
 </p>
 
 <p align="center"><code>macOS 14+</code> &nbsp; <code>iOS 18+</code> &nbsp; <code>SwiftUI</code> &nbsp; <code>本机 + SSH</code></p>

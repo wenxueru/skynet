@@ -17,9 +17,7 @@
 <p align="center">
   <a href="#demo">Demo</a> ·
   <a href="#what-you-can-do">Features</a> ·
-  <a href="#quick-start">Quick start</a> ·
-  <a href="#antigravity-cli">Antigravity setup</a> ·
-  <a href="docs/architecture.en.md">Architecture</a>
+  <a href="#quick-start">Quick start</a>
 </p>
 
 <p align="center"><code>macOS 14+</code> &nbsp; <code>iOS 18+</code> &nbsp; <code>SwiftUI</code> &nbsp; <code>Local + SSH</code></p>
