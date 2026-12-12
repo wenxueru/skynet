@@ -127,6 +127,10 @@ zsh Demos/render-ios-demo.sh <simulator-UDID>
 
 模块边界和执行归属见[架构文档](docs/architecture.md)。
 
+## 许可证
+
+Skynet 采用 [Apache License 2.0](LICENSE)。随附的 xterm.js 组件保留其 [MIT 许可证声明](Apps/macOS/Skynet/TerminalAssets)。
+
 ## 参考项目
 
 - [HAPI](https://github.com/tiann/hapi)，CLI 编程 Agent 工作流与移动访问的参考项目。

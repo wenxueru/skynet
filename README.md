@@ -138,6 +138,10 @@ zsh Demos/render-ios-demo.sh <simulator-UDID>
 
 See [Architecture](docs/architecture.en.md) for module boundaries and execution ownership.
 
+## License
+
+Skynet is licensed under the [Apache License 2.0](LICENSE). Bundled xterm.js components retain their [MIT license notices](Apps/macOS/Skynet/TerminalAssets).
+
 ## References
 
 - [HAPI](https://github.com/tiann/hapi) — a reference project for CLI-backed coding-agent workflows and mobile access.
