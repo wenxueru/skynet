@@ -9,7 +9,6 @@ struct SessionComposerView<Content: View>: View {
     @Bindable var model: AppModel
     @Binding var draft: String
     @ViewBuilder var content: Content
-    @State private var draftSessionID: SessionID?
     @State private var draftSaveTask: Task<Void, Never>?
     @State private var isImageImporterPresented = false
     @State private var composerSelection = NSRange(location: 0, length: 0)
@@ -45,12 +44,9 @@ struct SessionComposerView<Content: View>: View {
             content
             composer
         }
-        .onAppear {
-            restoreComposerDraft(for: model.selectedSessionID)
-        }
-        .onChange(of: model.selectedSessionID) { _, newID in
-            saveCurrentComposerDraft()
-            restoreComposerDraft(for: newID)
+        .onChange(of: model.selectedSessionID, initial: true) { _, _ in
+            draftSaveTask?.cancel()
+            resetComposerSelection()
             isCodexEffortPresented = false
             pendingSchedule = nil
         }
@@ -70,7 +66,7 @@ struct SessionComposerView<Content: View>: View {
             guard !Task.isCancelled else { return }
             composerItems = items
         }
-        .task(id: modelCatalogID) {
+        .task(id: ProviderModelDiscovery.Context(model: model, revision: modelCatalogRevision)) {
             let provider = model.selectedProvider
             guard let session = model.selectedSession else { return }
             availableModels = []
@@ -128,6 +124,11 @@ struct SessionComposerView<Content: View>: View {
         let suggestions = visibleSuggestions
         let canSend = acceptsSubmissions && hasMessageContent
         return VStack(spacing: 8) {
+            if let session = model.selectedSession, model.selectedProvider == nil {
+                Text("Agent ‘\(session.providerID.rawValue)’ is unavailable. Restore it in Settings → Agents to send messages.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
             if !model.queuedPrompts.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
@@ -230,7 +231,7 @@ struct SessionComposerView<Content: View>: View {
                         ForEach(model.pendingAttachments) { attachment in
                             AttachmentThumbnail(
                                 attachment: attachment,
-                                data: model.imageData(for: attachment),
+                                imageData: model.imageData,
                                 remove: { model.removeAttachment(attachment.id) },
                                 moveLeft: { model.moveAttachment(attachment.id, by: -1) },
                                 moveRight: { model.moveAttachment(attachment.id, by: 1) }
@@ -857,26 +858,12 @@ struct SessionComposerView<Content: View>: View {
         return availableModels.first(where: { $0.id == id })?.supportedEfforts ?? []
     }
 
-    private struct ModelCatalogContext: Equatable {
-        let provider: AgentProviderDescriptor?
-        let backendID: BackendID?
-        let workingDirectory: String?
-        let revision: Int
-    }
-
-    private var modelCatalogID: ModelCatalogContext {
-        ModelCatalogContext(provider: model.selectedProvider,
-                            backendID: model.selectedSession?.backendID,
-                            workingDirectory: model.selectedSession?.workingDirectory,
-                            revision: modelCatalogRevision)
-    }
-
     private var hasMessageContent: Bool {
         !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !model.pendingAttachments.isEmpty
     }
 
     private var acceptsSubmissions: Bool {
-        guard let session = model.selectedSession else { return false }
+        guard let session = model.selectedSession, model.selectedProvider != nil else { return false }
         return session.isArchived != true && !model.isSelectedSessionChanging
     }
 
@@ -894,32 +881,29 @@ struct SessionComposerView<Content: View>: View {
             if model.enqueueDraft(prompt) { draft = "" }
             return
         }
-        draft = ""
         model.send(prompt)
+        if model.isSelectedSessionRunning { draft = "" }
     }
 
-    private func restoreComposerDraft(for sessionID: SessionID?) {
-        draftSessionID = sessionID
-        let saved = sessionID.flatMap(model.loadComposerDraft)
-        draft = saved?.text ?? ""
-        model.pendingAttachments = saved?.attachments ?? []
+    private func resetComposerSelection() {
+        composerSelection = NSRange(location: draft.utf16.count, length: 0)
+        dismissedCompletion = nil
+        selectedSuggestionIndex = 0
     }
 
     private func scheduleDraftSave() {
         draftSaveTask?.cancel()
-        guard let sessionID = draftSessionID, model.selectedSessionID == sessionID else { return }
-        let text = draft
-        let attachments = model.pendingAttachments
+        guard let sessionID = model.selectedSessionID else { return }
         draftSaveTask = Task {
             try? await Task.sleep(for: .milliseconds(350))
             guard !Task.isCancelled, model.selectedSessionID == sessionID else { return }
-            model.saveComposerDraft(text, attachments: attachments, for: sessionID)
+            model.saveComposerDraft(draft, attachments: model.pendingAttachments, for: sessionID)
         }
     }
 
     private func saveCurrentComposerDraft() {
         draftSaveTask?.cancel()
-        guard let sessionID = draftSessionID, model.sessions.contains(where: { $0.id == sessionID }) else {
+        guard let sessionID = model.selectedSessionID, model.sessions.contains(where: { $0.id == sessionID }) else {
             return
         }
         model.saveComposerDraft(draft, attachments: model.pendingAttachments, for: sessionID)
@@ -929,18 +913,24 @@ struct SessionComposerView<Content: View>: View {
 
 private struct AttachmentThumbnail: View {
     let attachment: ImageAttachment
-    let data: Data?
+    let imageData: (ImageAttachment) -> Data?
     let remove: () -> Void
     let moveLeft: () -> Void
     let moveRight: () -> Void
+    @State private var image: NSImage?
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
-            if let data, let image = NSImage(data: data) {
+            if let image {
                 Image(nsImage: image).resizable().scaledToFill().frame(width: 58, height: 58).clipped()
+            } else {
+                Image(systemName: "photo").frame(width: 58, height: 58)
             }
             Button(action: remove) { Image(systemName: "xmark.circle.fill") }
                 .buttonStyle(.plain)
+        }
+        .task(id: attachment.id) {
+            image = imageData(attachment).flatMap { NSImage(data: $0) }
         }
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .contextMenu {

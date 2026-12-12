@@ -62,8 +62,13 @@ enum CodexAppServerRPC {
             group.addTask {
                 for try await line in process.stdoutLines {
                     try Task.checkCancellation()
-                    guard let frame = CodexAppServerBridge.decode(line),
-                          let id = frame["id"]?.intValue else { continue }
+                    guard let frame = CodexAppServerBridge.decode(line), let requestID = frame["id"] else { continue }
+                    // Server requests may reuse a pending client RPC's ID.
+                    if frame["method"] != nil {
+                        try await process.writeToStdin(CodexAppServerBridge.unsupportedResponse(id: requestID))
+                        continue
+                    }
+                    guard let id = requestID.intValue else { continue }
                     if id == 0 {
                         if let message = frame["error"]?["message"]?.stringValue {
                             throw SkynetError.executionFailed(

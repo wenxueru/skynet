@@ -199,9 +199,6 @@ public actor AgentSession {
         lastExitCode = nil
         stderrBuffer = []
         currentTurnContext = context
-        codexAppServerTurnID = nil
-        codexAppServerUsage = .init()
-        codexAppServerUsageBase = record.totalUsage
 
         let task = Task { [weak self] in
             guard let self else { return }
@@ -285,6 +282,7 @@ public actor AgentSession {
                 label: "\(configuration.provider.id.rawValue):\(record.id.description.prefix(8))"
             )
             var retryAttempt = 0
+            let replyStart = messages.endIndex
             while true {
                 if Task.isCancelled {
                     await completeTurn(
@@ -300,8 +298,12 @@ public actor AgentSession {
                 stderrBuffer = []
                 lastExitCode = nil
                 activeWriterConflictDetected = false
+                codexAppServerTurnID = nil
+                codexAppServerUsage = .init()
+                codexAppServerUsageBase = record.totalUsage
                 let process = try await configuration.backend.launch(request)
                 currentProcess = process
+                try Task.checkCancellation()
 
                 let launchInput = usesCodexAppServer
                     ? try CodexAppServerBridge.initialization()
@@ -352,6 +354,7 @@ public actor AgentSession {
                     break
                 }
 
+                guard !turnEnded else { break }
                 let stderr = stderrBuffer.joined(separator: "\n")
                 let stderrTail = stderr.count > 2000 ? String(stderr.suffix(2000)) : stderr
                 let hasActiveWriterConflict = activeWriterConflictDetected
@@ -365,11 +368,9 @@ public actor AgentSession {
                     continue
                 }
 
-                guard !turnEnded else { break }
-
                 if let code = lastExitCode, code != 0 {
                     await failTurn(
-                        exitError(code: code, stderr: stderrTail),
+                        .agentExited(code: code, stderr: stderrTail),
                         context: context,
                         continuation: continuation
                     )
@@ -385,7 +386,7 @@ public actor AgentSession {
                     await completeTurn(
                         context: context,
                         stopReason: .completed,
-                        finalText: messages.last(where: { $0.origin == .agent })?.plainText,
+                        finalText: messages.dropFirst(replyStart).last(where: { $0.origin == .agent })?.plainText,
                         usage: nil,
                         duration: nil,
                         continuation: continuation
@@ -403,8 +404,10 @@ public actor AgentSession {
                 continuation: continuation
             )
         } catch let error as SkynetError {
+            await currentProcess?.terminate()
             await failTurn(error, context: context, continuation: continuation)
         } catch {
+            await currentProcess?.terminate()
             await failTurn(
                 SkynetError.executionFailed(reason: String(describing: error)),
                 context: context,
@@ -478,7 +481,8 @@ public actor AgentSession {
         process: any ExecutionProcess,
         continuation: AsyncThrowingStream<AgentEvent, Error>.Continuation
     ) async {
-        guard let frame = CodexAppServerBridge.decode(line) else { return }
+        guard !turnEnded, !activeWriterConflictDetected,
+              let frame = CodexAppServerBridge.decode(line) else { return }
         // Server requests have their own ID namespace; only responses match our RPC IDs.
         if frame["method"] == nil, frame["id"]?.intValue == 0 {
             if let detail = frame["error"]?["message"]?.stringValue {
@@ -509,6 +513,7 @@ public actor AgentSession {
             if let threadID = frame["result"]?["thread"]?["id"]?.stringValue {
                 clearWriterWaitStatus(continuation)
                 await processEvent(.sessionTokenReceived(providerSessionID: threadID), continuation: continuation)
+                guard !turnEnded, !Task.isCancelled else { return }
                 do {
                     try await process.writeToStdin(
                         CodexAppServerBridge.startTurn(
@@ -553,6 +558,16 @@ public actor AgentSession {
         if frame["method"] == nil, frame["id"]?.intValue == 2 {
             codexAppServerTurnID = frame["result"]?["turn"]?["id"]?.stringValue
             return
+        }
+        // Notifications can refer to other threads or earlier turns. Older
+        // app servers omit these IDs, so only discard explicit mismatches.
+        if frame["id"] == nil {
+            let params = frame["params"]
+            if let threadID = params?["threadId"]?.stringValue,
+               threadID != record.providerResumeToken { return }
+            if let codexAppServerTurnID,
+               let turnID = params?["turnId"]?.stringValue ?? params?["turn"]?["id"]?.stringValue,
+               turnID != codexAppServerTurnID { return }
         }
         if frame["method"]?.stringValue == "thread/tokenUsage/updated" {
             guard let codexAppServerTurnID,
@@ -602,12 +617,18 @@ public actor AgentSession {
         context: TurnContext,
         continuation: AsyncThrowingStream<AgentEvent, Error>.Continuation
     ) async {
-        if isCodexActiveWriterConflict(stderr: line) {
-            await noteCodexWriterConflict(continuation)
-            return
-        }
+        guard !turnEnded, !activeWriterConflictDetected else { return }
         let events = adapter?.parseOutputLine(line, turn: turn) ?? []
         for event in events {
+            // Codex may report a writer conflict before turn.failed. Only
+            // inspect errors: tool output and replies can quote the same text.
+            if case .unhandledEvent(let frame) = event,
+               frame["type"]?.stringValue == "error",
+               let detail = frame["message"]?.stringValue,
+               isCodexActiveWriterConflict(stderr: detail) {
+                await noteCodexWriterConflict(continuation)
+                return
+            }
             if case .turnFailed(let failure) = event,
                isCodexActiveWriterConflict(stderr: failure.error.localizedDescription) {
                 await noteCodexWriterConflict(continuation)
@@ -686,7 +707,6 @@ public actor AgentSession {
                 try configuration.store?.saveSession(record)
 
             case .turnCompleted(let summary):
-                turnEnded = true
                 record.status = .idle
                 if let usage = summary.usage {
                     if configuration.provider.kind == .codex, codexAppServerTurnID == nil {
@@ -700,12 +720,13 @@ public actor AgentSession {
                 }
                 record.updatedAt = configuration.now()
                 try configuration.store?.saveSession(record)
+                turnEnded = true
 
             case .turnFailed:
-                turnEnded = true
                 record.status = .failed
                 record.updatedAt = configuration.now()
                 try configuration.store?.saveSession(record)
+                turnEnded = true
 
             default:
                 break
@@ -901,7 +922,7 @@ public actor AgentSession {
         if stderrBuffer.count > 200 {
             stderrBuffer.removeFirst(stderrBuffer.count - 200)
         }
-        if isCodexActiveWriterConflict(stderr: line) {
+        if !turnEnded, !activeWriterConflictDetected, isCodexActiveWriterConflict(stderr: line) {
             await noteCodexWriterConflict(continuation)
         }
     }
@@ -924,15 +945,6 @@ public actor AgentSession {
 
     private func recordExit(_ code: Int32) {
         lastExitCode = code
-    }
-
-    private func exitError(code: Int32, stderr: String) -> SkynetError {
-        guard isCodexActiveWriterConflict(stderr: stderr) else {
-            return .agentExited(code: code, stderr: stderr)
-        }
-        return .executionFailed(
-            reason: "This Codex session is active in another process. Wait for that turn to finish, then retry from Skynet."
-        )
     }
 
     private func isCodexActiveWriterConflict(stderr: String) -> Bool {

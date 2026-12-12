@@ -153,7 +153,7 @@ public final class InMemoryStore: PersistenceStore, @unchecked Sendable {
         mediaType: String,
         fileName: String?
     ) throws -> BlobReference {
-        let blobID = data.map { String(format: "%02x", $0) }.joined()
+        let blobID = BlobStore.contentID(for: data)
         lock.lock()
         blobs[blobID] = data
         lock.unlock()

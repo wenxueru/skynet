@@ -76,13 +76,21 @@ enum JSONFileIO {
             if !FileManager.default.fileExists(atPath: url.path) {
                 FileManager.default.createFile(atPath: url.path, contents: nil)
             }
-            let handle = try FileHandle(forWritingTo: url)
+            let handle = try FileHandle(forUpdating: url)
             defer { try? handle.close() }
+            let end = try handle.seekToEnd()
+            if end > 0 {
+                // A crash can leave the previous record unterminated. Keep
+                // it separate so the first successful retry is readable.
+                try handle.seek(toOffset: end - 1)
+                if try handle.read(upToCount: 1)?.first != UInt8(ascii: "\n") {
+                    try handle.write(contentsOf: Data([0x0A]))
+                }
+            }
             var terminated = line
             if terminated.last != UInt8(ascii: "\n") {
                 terminated.append(UInt8(ascii: "\n"))
             }
-            try handle.seekToEnd()
             try handle.write(contentsOf: terminated)
         } catch let error as SkynetError {
             throw error
@@ -115,7 +123,7 @@ enum JSONFileIO {
     }
 
     /// Reads a JSONL file as raw line data. Missing files read as empty.
-    /// Trailing whitespace and empty lines are dropped.
+    /// Empty lines are dropped.
     static func readLines(from url: URL) throws -> [Data] {
         guard FileManager.default.fileExists(atPath: url.path) else { return [] }
         let data: Data
@@ -126,7 +134,7 @@ enum JSONFileIO {
                 underlying: "Cannot read \(url.path): \(error.localizedDescription)"
             )
         }
-        return data.split(separator: UInt8(ascii: "\n")).filter { !$0.isEmpty }
+        return data.split(separator: UInt8(ascii: "\n"))
     }
 
     /// Removes a file or directory if present. Missing targets are fine.

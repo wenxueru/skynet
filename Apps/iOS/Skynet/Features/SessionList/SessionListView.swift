@@ -85,7 +85,7 @@ struct SessionListView: View {
             }
             Button("Cancel", role: .cancel) { deletingSession = nil }
         } message: {
-            Text("The transcript stays on your Mac's trash until emptied there.")
+            Text("This deletes the original session and its Skynet transcript. You can’t undo this in Skynet.")
         }
         .task { await model.load() }
     }

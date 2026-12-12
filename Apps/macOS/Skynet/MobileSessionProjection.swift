@@ -4,6 +4,8 @@ import SkynetMobile
 
 /// Bounded, deterministic Mac-to-mobile projections. No execution or persistence ownership.
 enum MobileSessionProjection {
+    static let messageLimit = 200
+
     static func session(_ record: SkynetCore.SessionRecord, state: SkynetMobile.TurnState) -> SkynetMobile.AgentSession {
         let effort: SkynetMobile.ReasoningEffort
         switch record.effort {
@@ -25,7 +27,7 @@ enum MobileSessionProjection {
     static func transcript(_ messages: [SkynetCore.Message], imageData: (SkynetCore.ImageAttachment) -> Data?) -> [SkynetMobile.TranscriptItem] {
         var items: [SkynetMobile.TranscriptItem] = []
         var imageBudget = 1024 * 1024
-        for message in messages.suffix(200) {
+        for message in messages.suffix(messageLimit) {
             let id = SkynetMobile.TranscriptItemID(message.id.description)
             var text = String(message.plainText.prefix(64000))
             switch message.origin {

@@ -9,8 +9,19 @@
 - `SkynetMobile` provides shared mobile models, pairing credentials, and bounded RPC over TLS. The Mac's `MobileHostController` forwards structured actions for authorized projects. `AppModel` tracks which session owns a turn, and a separate controller handles approvals.
 - TLS-PSK and AES-GCM protect the transport. Each request also uses a revocable device token. The client polls session snapshots based on turn status. The Mac records dispatch IDs before sending so a retry cannot repeat a turn. An uncertain delivery stays pending for review. The mobile queue lasts for the lifetime of its view.
 - `MobileSessionProjection` maps bounded transcript and session metadata. `MobileDispatchLedger` persists pending and accepted dispatches. Authorization and turn ownership stay with the host and application coordinator.
-- Provider protocols are independent of execution location. Codex, Claude Code, and Antigravity each have an adapter. Custom executables can use the Claude Code-compatible protocol.
 - `AgentSession` owns session execution, event normalization, and transcript persistence.
+
+## How the sidebar finds and resumes sessions
+
+`MacSessionDiscovery` collects sessions from the Mac and each enabled SSH host. `SessionDiscoveryRegistry` matches each record by **machine, provider and provider session ID**. Two hosts can report the same ID without merging their conversations.
+
+| Agent | History source on the execution host | Resume path |
+| --- | --- | --- |
+| Codex | JSONL files in `~/.codex/sessions/` | `thread/resume` via app-server or `codex exec resume` |
+| Claude Code | JSONL files in `~/.claude/projects/` | `claude --resume` with the session ID |
+| Antigravity CLI | `agy acp` lists sessions with `session/list` and reads them with `session/load` | `session/resume` or `session/load`, depending on ACP capabilities |
+
+An [Antigravity App import](../README.md#antigravity-cli) creates a new CLI session ID. Skynet resumes that copy.
 
 ## Codex responsibilities
 
@@ -25,6 +36,10 @@
 
 Catalog queries and thread operations share the RPC implementation. Main turns, one-shot RPCs, and Side chat share protocol rules and each own their lifecycle and cancellation state.
 
+## Claude Code responsibilities
+
+`ClaudeCodeAdapter` uses `stream-json` for input and output, handles tool permission requests and adds `--fork-session` when branching from an existing conversation. Custom executables that speak the Claude Code protocol reuse this adapter.
+
 ## Antigravity responsibilities
 
 - `AntigravityACP` connects to `agy acp` over standard input and output. Discovery, history reads, and prompt execution share the provider configuration. The local or SSH backend starts the process.
@@ -37,14 +52,14 @@ Catalog queries and thread operations share the RPC implementation. Main turns, 
 - `SessionSidebar` in `Features/Sidebar` manages the session list, selection, and project actions. `SidebarControls` manages session creation, views, and machine filters.
 - `SkynetSearchPalette` in `Features/Search` manages search scopes, results, and keyboard selection.
 - `SessionDetailView` composes the header, tool panels, and approval UI.
-- `SessionComposerView` owns draft restoration, completion, attachments, model controls, and prompt submission. Its content slot keeps model controls available across the session while the draft changes.
+- `SessionComposerView` handles completion, attachments, model controls and prompt submission. It binds to the shared draft and schedules saves as the user types.
 - `SessionTranscriptView` renders history, pages through older messages, tracks scroll anchors, and follows new output. References are passed to the composer through a callback.
 - `ComposerCatalog` resolves completion context and catalogs. Regression tests compile the production code directly.
 - `ProviderModelDiscovery` serves the main composer and Side chat.
 
 ## Application coordination
 
-- `AppModel` owns selection, tracks which session owns a turn, handles persistence results, and advances queues.
+- `AppModel` shares the selected session and its draft across windows. It switches text and attachments together, tracks turn ownership and advances queues. Scheduled dispatch skips disabled machines and missing providers without removing their pending messages.
 - `SessionComposerStorage` stores each session's drafts, queues, and attachment blobs.
 - `SessionPermissionController` owns the approval continuation, its session, and its generation.
 - `SessionDiscoveryRegistry` resolves discovery identities and project membership and persists imports and history upgrades.

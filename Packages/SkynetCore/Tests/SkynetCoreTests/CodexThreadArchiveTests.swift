@@ -25,7 +25,9 @@ struct CodexThreadArchiveTests {
             if method == "initialize" {
                 process.emitStdout(#"{"id":0,"result":{}}"#)
             } else if method != "initialized", let response {
-                process.emitStdout(response)
+                for line in response.split(separator: "\n") {
+                    process.emitStdout(String(line))
+                }
                 process.finishStdout()
             }
         })
@@ -131,15 +133,19 @@ struct CodexThreadArchiveTests {
 
     @Test func forkReturnsDistinctNativeThreadID() async throws {
         let backend = ScriptedExecutionBackend(scripts: [
-            appServerScript(response: #"{"id":1,"result":{"thread":{"id":"child-456"}}}"#),
+            appServerScript(response: """
+            {"id":1,"method":"item/permissions/requestApproval","params":{}}
+            {"id":1,"result":{"thread":{"id":"child-456"}}}
+            """),
         ])
 
         let childID = try await CodexThreadFork.fork(threadID: "parent-123", backend: backend)
         #expect(childID == "child-456")
         let process = try #require(backend.launchedProcesses.first)
         let frames = frames(for: process)
-        #expect(frames.last?["method"]?.stringValue == "thread/fork")
-        #expect(frames.last?["params"]?["threadId"]?.stringValue == "parent-123")
+        let fork = try #require(frames.first { $0["method"]?.stringValue == "thread/fork" })
+        #expect(fork["params"]?["threadId"]?.stringValue == "parent-123")
+        #expect(frames.last?["error"]?["code"]?.intValue == -32601)
     }
 
     @Test func timeoutTerminatesAppServer() async throws {

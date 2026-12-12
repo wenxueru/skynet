@@ -22,6 +22,20 @@ final class SessionListViewModelTests: XCTestCase {
         )
     }
 
+    func testSwitchingSessionsAndBackNavigationKeepBothLayoutsInSync() {
+        router.open(project: PreviewData.sideProject)
+        router.open(session: PreviewData.runningSession, in: PreviewData.project)
+        router.open(session: PreviewData.idleSession)
+        XCTAssertEqual(router.compactPath.count, 2)
+        XCTAssertEqual(router.selectedSession?.id, PreviewData.idleSession.id)
+
+        router.compactPath.removeLast()
+        XCTAssertNil(router.selectedSession)
+        XCTAssertEqual(router.selectedProject?.id, PreviewData.project.id)
+        router.compactPath.removeLast()
+        XCTAssertNil(router.selectedProject)
+    }
+
     // MARK: - Loading
 
     func testLoadSortsSessionsByMostRecentlyUpdated() async {

@@ -26,6 +26,15 @@ final class AppModel {
     }
     var selectedSessionID: SessionID? {
         didSet {
+            guard selectedSessionID != oldValue else { return }
+            // All windows share this selection. Switch text and images together
+            // once, before any window can save a stale copy over another draft.
+            if let oldValue, sessions.contains(where: { $0.id == oldValue }) {
+                saveComposerDraft(composerText, attachments: pendingAttachments, for: oldValue)
+            }
+            let draft = selectedSessionID.flatMap(loadComposerDraft)
+            composerText = draft?.text ?? ""
+            pendingAttachments = draft?.attachments ?? []
             transcript.selectedSessionID = selectedSessionID
             UserDefaults.standard.set(selectedSessionID?.description, forKey: AppPreferenceKey.selectedSession)
         }
@@ -53,6 +62,7 @@ final class AppModel {
     }
     var workingSince: Date?
     var errorMessage: String?
+    var composerText = ""
     var pendingAttachments: [ImageAttachment] = []
     var queuedPrompts: [QueuedPrompt] = []
     private(set) var steeringQueuedPromptID: UUID?
@@ -154,8 +164,6 @@ final class AppModel {
         providers.first { $0.id == .antigravity } ?? .antigravity
     }
 
-    var mobileActiveSessionID: SessionID? { activeTurnSessionID ?? scheduledDispatchSessionID }
-
     var mobilePermission: (request: PermissionRequest, token: UUID, owner: SessionID)? {
         guard let request = pendingPermissionRequest, let token = permissionRequestToken,
               let owner = pendingPermissionSessionID else { return nil }
@@ -191,10 +199,10 @@ final class AppModel {
         replace(record)
     }
 
-    func mobileMessages(for sessionID: SessionID) async throws -> [Message] {
+    func mobileMessages(for sessionID: SessionID) async throws -> (messages: [Message], olderCursor: Int64?) {
         let disk = try requireStore()
         return try await Task.detached(priority: .utility) {
-            try disk.loadMessagesPage(for: sessionID, byteLimit: 512 * 1024).messages
+            try disk.loadMessagesPage(for: sessionID, byteLimit: 512 * 1024)
         }.value
     }
 
@@ -281,24 +289,16 @@ final class AppModel {
             providers = try ProviderCatalog.effective(
                 userConfigured: store.loadUserProviders()
             ).providers
-            if selectedSessionID == nil,
-               let rawID = UserDefaults.standard.string(forKey: AppPreferenceKey.selectedSession),
-               let uuid = UUID(uuidString: rawID),
-               let session = sessions.first(where: { $0.id == SessionID(uuid) && $0.isArchived != true }),
-               session.projectID == nil || projects.contains(where: { $0.id == session.projectID }) {
-                selectedProjectID = session.projectID
-                selectedSessionID = session.id
-            }
-            if selectedSessionID == nil, selectedProjectID == nil,
-               let rawID = UserDefaults.standard.string(forKey: AppPreferenceKey.selectedProject),
-               let uuid = UUID(uuidString: rawID),
-               projects.contains(where: { $0.id == ProjectID(uuid) }) {
-                selectedProjectID = ProjectID(uuid)
-            }
-            if selectedSessionID == nil, selectedProjectID == nil { selectedProjectID = projects.first?.id }
-            if selectedSessionID == nil, let project = selectedProject {
-                selectedSessionID = filteredSessions(for: project).first?.id
-            }
+            let defaults = UserDefaults.standard
+            let selection = SessionLibraryQuery.initialSelection(
+                projects: projects, sessions: sessions, disabled: disabledMachineIDs,
+                lastProject: defaults.string(forKey: AppPreferenceKey.selectedProject)
+                    .flatMap(UUID.init(uuidString:)).map { ProjectID($0) },
+                lastSession: defaults.string(forKey: AppPreferenceKey.selectedSession)
+                    .flatMap(UUID.init(uuidString:)).map { SessionID($0) }
+            )
+            selectedProjectID = selection.project
+            selectedSessionID = selection.session
             if let selectedSessionID {
                 loadQueue(for: selectedSessionID)
                 loadTranscript(for: selectedSessionID)
@@ -776,8 +776,9 @@ final class AppModel {
         } else {
             disabledMachineIDs.insert(id)
             machineErrors[id] = nil
-            if selectedSession?.backendID == id {
+            if selectedProject.map({ backendID(for: $0) }) == id || selectedSession?.backendID == id {
                 clearSessionSelection()
+                selectedProjectID = nil
             }
         }
         UserDefaults.standard.set(
@@ -1141,16 +1142,17 @@ final class AppModel {
     private func deliverMatureScheduledMessage() {
         guard scheduledDispatch == nil, !isRunning, let store else { return }
         let now = Date()
-        let due = sessions.compactMap { record -> (SessionRecord, QueuedPrompt)? in
+        let due = sessions.compactMap { record -> (SessionRecord, QueuedPrompt, AgentProviderDescriptor)? in
             guard scheduledQueueSessionIDs.contains(record.id), !pendingSessionChanges.contains(record.id),
                   record.isArchived != true, record.status != .running,
+                  !disabledMachineIDs.contains(record.backendID ?? BackendID("local")),
+                  let provider = providers.first(where: { $0.id == record.providerID }),
                   let entry = queueEntries(for: record.id).first(where: {
                       ($0.scheduledAt ?? .distantFuture) <= now && $0.dispatchStartedAt == nil
                   }) else { return nil }
-            return (record, entry)
+            return (record, entry, provider)
         }.min { ($0.1.scheduledAt ?? .distantFuture) < ($1.1.scheduledAt ?? .distantFuture) }
-        guard let (record, entry) = due,
-              let provider = providers.first(where: { $0.id == record.providerID }) else { return }
+        guard let (record, entry, provider) = due else { return }
         scheduledDispatchSessionID = record.id
         scheduledDispatch = Task { [weak self] in
             guard let self else { return }
@@ -1414,7 +1416,7 @@ final class AppModel {
     }
 
     func deleteCustomProvider(_ id: ProviderID) {
-        guard id != .codex, id != .claudeCode else { return }
+        guard !AgentProviderDescriptor.builtIns.contains(where: { $0.id == id }) else { return }
         do {
             let store = try requireStore()
             var configured = try store.loadUserProviders()
@@ -1517,7 +1519,7 @@ final class AppModel {
                 deletedKeys: deletedDiscoveryKeys, selectedSessionID: selectedSessionID, store: store
             )
             if selectedSessionID == nil, selectedProjectID == nil {
-                selectedProjectID = projects.first?.id
+                selectedProjectID = projects.first { isMachineEnabled(backendID(for: $0)) }?.id
             }
             if let selected, !isLoadingOlderTranscript,
                selected.id == selectedSessionID, selected != selectedSession {
@@ -1571,6 +1573,7 @@ final class AppModel {
         let record = includeProviderHistory ? sessions.first {
             $0.id == sessionID
                 && $0.providerResumeToken != nil
+                && isMachineEnabled($0.backendID ?? DiscoveredMachine.local.id)
                 && ($0.backendID == DiscoveredMachine.local.id
                     || $0.backendID?.rawValue.hasPrefix("ssh:") == true)
         } : nil

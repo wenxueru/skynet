@@ -71,6 +71,20 @@ enum FileBrowserBoundaryRegression {
         }
         rejectsOutside("outside directory traversal") { _ = try browser.entries(in: outsideDirectory.path) }
         rejectsOutside("outside diff rejected before git") { _ = try browser.diff(for: outsideLink.path) }
+        // Execute the exact remote shell command locally, without opening SSH.
+        expect(try browser.runRemoteFixture(insideLink.path) == content,
+               "remote preview follows in-project links")
+        let listing = try browser.runRemoteFixture(directoryLink.path, listing: true)
+        expect(listing == Data("F\(directoryLink.path)/inside.txt\0".utf8),
+               "remote directory listing preserves the alias")
+        for link in [outsideLink, relativeEscape, chain, outsideDirectory] {
+            do {
+                _ = try browser.runRemoteFixture(link.path, listing: link == outsideDirectory)
+                expect(false, "remote outside link rejected: \(link.lastPathComponent)")
+            } catch BrowserError.commandFailed(let message) {
+                expect(message.contains("outside this project"), "remote outside link rejected: \(link.lastPathComponent)")
+            }
+        }
         let alias = fixture.appendingPathComponent("root-alias")
         try manager.createSymbolicLink(atPath: alias.path, withDestinationPath: root.path)
         let aliasedBrowser = SessionFileBrowser(root: alias.path, backendID: nil)
@@ -83,5 +97,11 @@ enum FileBrowserBoundaryRegression {
 
     private struct RegressionFailure: Error {
         let failures: [String]
+    }
+}
+
+private extension SessionFileBrowser {
+    func runRemoteFixture(_ path: String, listing: Bool = false) throws -> Data {
+        try run("/bin/sh", ["-c", remoteFileCommand(path, listing: listing)])
     }
 }

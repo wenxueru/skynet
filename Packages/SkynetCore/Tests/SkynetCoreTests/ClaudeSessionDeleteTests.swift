@@ -23,6 +23,26 @@ struct ClaudeSessionDeleteTests {
     }
 
     #if os(macOS)
+    @Test func timeoutStopsProcessBeforeWaitingForItsExit() async throws {
+        struct SleepingBackend: ExecutionBackend {
+            let process: any ExecutionProcess
+            let id = BackendID("sleep")
+            let kind = ExecutionBackendKind.local
+            let displayName = "Sleep"
+            func launch(_ request: ExecutionRequest) throws -> any ExecutionProcess { process }
+        }
+        let process = try LocalProcessBackend().launch(ExecutionRequest(
+            executable: "/bin/sleep", arguments: ["3"], label: "delete-timeout"
+        ))
+        await #expect(throws: SkynetError.self) {
+            try await ClaudeSessionDelete.delete(
+                sessionID: "10000000-0000-4000-8000-000000000001",
+                backend: SleepingBackend(process: process), timeout: .milliseconds(20)
+            )
+        }
+        #expect(try await process.waitUntilExit() == 15)
+    }
+
     @Test func removesOnlyMatchingTranscriptAndSidecar() async throws {
         let home = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)

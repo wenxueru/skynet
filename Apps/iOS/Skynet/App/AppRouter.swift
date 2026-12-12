@@ -6,63 +6,66 @@ import SwiftUI
 public enum AppDestination: Hashable {
     case project(Project)
     case session(AgentSession)
+
+    // A title refresh must not replace the open screen and discard its draft.
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        switch (lhs, rhs) {
+        case let (.session(a), .session(b)): a.id == b.id
+        case let (.project(a), .project(b)): a.id == b.id
+        default: false
+        }
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        switch self {
+        case .session(let session): hasher.combine(session.id)
+        case .project(let project): hasher.combine(project.id)
+        }
+    }
 }
 
-/// Single navigation authority for both size classes:
-///
-/// - Compact (iPhone): `compactPath` drives a `NavigationStack`.
-/// - Regular (iPad): `selectedProject` / `selectedSession` drive the
-///   `NavigationSplitView` columns.
-///
-/// Mutations update both representations at once so rotating a device or
-/// changing size class keeps the user's place. Session values hash by ID, so
-/// pushing an updated snapshot of the same session does not create a new
-/// stack entry.
+/// Both layouts read the same project → session path. Compact back gestures
+/// update the split-view selection, and switching columns replaces the path.
 @MainActor
 @Observable
 public final class AppRouter {
-    public var compactPath = NavigationPath()
-    public var selectedProject: Project?
-    public var selectedSession: AgentSession?
+    public var compactPath: [AppDestination] = []
+
+    public var selectedProject: Project? {
+        guard case .project(let project) = compactPath.first else { return nil }
+        return project
+    }
+
+    public var selectedSession: AgentSession? {
+        guard case .session(let session) = compactPath.last else { return nil }
+        return session
+    }
 
     public init() {}
 
     public func open(project: Project) {
-        selectedProject = project
-        selectedSession = nil
-        compactPath.append(AppDestination.project(project))
+        compactPath = [.project(project)]
     }
 
-    public func open(session: AgentSession) {
-        selectedProject = projectFor(session) ?? selectedProject
-        selectedSession = session
-        compactPath.append(AppDestination.session(session))
+    public func open(session: AgentSession, in project: Project? = nil) {
+        if selectedSession?.id == session.id { return }
+        if let project = project ?? selectedProject, project.id == session.projectID {
+            compactPath = [.project(project), .session(session)]
+        } else {
+            compactPath = [.session(session)]
+        }
     }
 
-    /// Replaces the current detail session (used when a session's metadata
-    /// refreshes) without stacking another entry.
     public func refreshSelected(session: AgentSession) {
-        guard let current = selectedSession, current.id == session.id else { return }
-        selectedSession = session
+        guard selectedSession?.id == session.id else { return }
+        compactPath[compactPath.count - 1] = .session(session)
     }
 
     public func popToRoot() {
-        selectedSession = nil
-        selectedProject = nil
-        compactPath = NavigationPath()
+        compactPath.removeAll()
     }
 
-    /// Drops the detail session and rebuilds the stack up to the project list.
     public func popToProjectList() {
-        selectedSession = nil
-        var rebuilt = NavigationPath()
-        if let selectedProject {
-            rebuilt.append(AppDestination.project(selectedProject))
-        }
-        compactPath = rebuilt
-    }
-
-    private func projectFor(_ session: AgentSession) -> Project? {
-        selectedProject?.id == session.projectID ? selectedProject : nil
+        if selectedSession != nil { compactPath.removeLast() }
     }
 }

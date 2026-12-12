@@ -94,6 +94,31 @@ final class MobileRelayTransportTests: XCTestCase {
         }
     }
 
+    func testCanceledReconnectPreservesConcurrentSuccess() async throws {
+        let pingStarted = expectation(description: "Pending reconnect")
+        let (listener, endpoint) = try await listening { request in
+            if case .ping = request.command {
+                pingStarted.fulfill()
+                try? await Task.sleep(for: .seconds(10))
+            }
+            return .projects([])
+        }
+        defer { listener.stop() }
+        let machine = Machine(id: MachineID("synthetic-mac"), displayName: "Mac")
+        let credential = MachineCredential(relayEndpoint: endpoint, accessToken: secret())
+        let relay = NetworkSkynetRelay(store: InMemoryPairedMachineStore(
+            machines: [machine], credentials: [machine.id: credential]))
+        let reconnect = Task { await relay.reconnect() }
+        defer { reconnect.cancel() }
+        await fulfillment(of: [pingStarted], timeout: 5)
+        _ = try await relay.projects()
+        reconnect.cancel()
+        await reconnect.value
+        var events = relay.connectionEvents().makeAsyncIterator()
+        let state = await events.next()
+        XCTAssertEqual(state, .connected)
+    }
+
     func testCorrectTLSKeyStillRequiresApplicationToken() async throws {
         let token = self.token
         let (listener, endpoint) = try await listening { request in

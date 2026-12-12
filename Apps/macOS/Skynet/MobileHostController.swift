@@ -339,8 +339,7 @@ final class MobileHostController {
             return .session(session(record))
         case .configure(let id, let configuration):
             var record = try record(id, model: model)
-            guard record.status != .running, model.mobileActiveSessionID != record.id,
-                  model.scheduledDispatchingSessionID != record.id else { throw busy() }
+            guard !model.isSessionRunning(record), !model.isSessionChanging(record.id) else { throw busy() }
             let settings = try configurationValues(configuration, model: model)
             guard record.providerID == settings.provider else { throw rejected("A session's provider cannot be changed.") }
             apply(configuration, settings: settings, to: &record)
@@ -364,7 +363,7 @@ final class MobileHostController {
             return .ok
         case .delete(let id):
             let record = try record(id, model: model)
-            guard record.status != .running, model.mobileActiveSessionID != record.id else { throw busy() }
+            guard !model.isSessionRunning(record) else { throw busy() }
             let removed = await model.deleteSessions([record.id])
             guard removed.contains(record.id) else { throw rejected("Could not delete this session on the Mac.") }
             return .ok
@@ -381,11 +380,11 @@ final class MobileHostController {
             }
             return .models(result)
         case .snapshot(let id):
-            let record = try record(id, model: model)
-            let messages = try await model.mobileMessages(for: record.id)
+            let sessionID = try record(id, model: model).id
+            let page = try await model.mobileMessages(for: sessionID)
             try Task.checkCancellation()
-            _ = try self.record(id, model: model)
-            var items = MobileSessionProjection.transcript(messages, imageData: model.imageData(for:))
+            let record = try self.record(id, model: model)
+            var items = MobileSessionProjection.transcript(page.messages, imageData: model.imageData(for:))
             if let live = liveReplies[record.id], !live.text.isEmpty {
                 items.append(.assistantMessage(.init(id: live.id, text: live.text,
                                                       isStreaming: true, sentAt: live.date)))
@@ -396,18 +395,19 @@ final class MobileHostController {
                                                      detail: pending.request.primaryArgument, scope: .other,
                                                      requestedAt: Date(timeIntervalSince1970: 0))))
             }
-            let state = session(try self.record(id, model: model))
-            let notice = SkynetMobile.TranscriptItem.systemNotice(.init(
-                id: .init("mobile-history-limit"), text: "Older history is omitted from this mobile snapshot. View the full transcript on the Mac.",
-                date: items.first?.timestamp ?? record.createdAt
-            ))
-            var clipped = false
+            let state = session(record)
+            var clipped = page.olderCursor != nil || page.messages.count > MobileSessionProjection.messageLimit
             while try JSONEncoder().encode(MobileRelayReply.snapshot(.init(session: state, items: items))).count
                 > MobileRelayConnection.maximumFrameSize - 1024, items.count > 1 {
                 items.removeFirst(max(1, items.count / 4))
                 clipped = true
             }
-            if clipped { items.insert(notice, at: 0) }
+            if clipped {
+                items.insert(.systemNotice(.init(
+                    id: .init("mobile-history-limit"), text: "Older history is omitted from this mobile snapshot. View the full transcript on the Mac.",
+                    date: items.first?.timestamp ?? record.createdAt
+                )), at: 0)
+            }
             return .snapshot(.init(session: state, items: items))
         case .send(let id, let payload):
             let record = try record(id, model: model)
@@ -421,8 +421,10 @@ final class MobileHostController {
             if try dispatchLedger.wasAccepted(dispatch, sessionID: record.id.description, digest: digest) {
                 return .ok
             }
-            guard !model.isRunning, !model.isSessionChanging(record.id), record.status != .running,
-                  model.scheduledDispatchingSessionID != record.id else { throw busy() }
+            guard !model.isRunning, !model.isSessionChanging(record.id), !model.isSessionRunning(record) else { throw busy() }
+            guard model.providers.contains(where: { $0.id == record.providerID }) else {
+                throw rejected("Provider is unavailable.")
+            }
             let url = try dispatchLedger.writableURL(receiptsURL)
             let attachments = try payload.attachments.map { image -> SkynetCore.ImageAttachment in
                 guard let source = CGImageSourceCreateWithData(image.data as CFData, nil),
@@ -479,7 +481,7 @@ final class MobileHostController {
         let state: SkynetMobile.TurnState
         if model?.mobilePermission?.owner == record.id {
             state = .awaitingPermission
-        } else if model?.mobileActiveSessionID == record.id || record.status == .running {
+        } else if model?.isSessionRunning(record) == true {
             state = .running
         } else if record.status == .failed {
             state = .failed

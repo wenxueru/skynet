@@ -19,13 +19,14 @@ public enum SSHConfigParser {
         var seen: Set<String> = []
         var hosts: [SSHHostDescriptor] = []
         for rawLine in text.components(separatedBy: .newlines) {
-            let line = rawLine.split(separator: "#", maxSplits: 1).first.map(String.init) ?? ""
-            let fields = line.split(whereSeparator: \Character.isWhitespace).map(String.init)
+            let line = rawLine.prefix { $0 != "#" }
+            let fields = line.split(whereSeparator: \Character.isWhitespace)
             guard fields.first?.lowercased() == "host" else { continue }
             for alias in fields.dropFirst()
             where !alias.contains("*") && !alias.contains("?") && !alias.hasPrefix("!") {
-                if seen.insert(alias).inserted {
-                    hosts.append(SSHHostDescriptor(alias: alias))
+                let name = String(alias)
+                if seen.insert(name).inserted {
+                    hosts.append(SSHHostDescriptor(alias: name))
                 }
             }
         }

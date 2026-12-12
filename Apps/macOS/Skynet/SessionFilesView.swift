@@ -21,6 +21,7 @@ struct SessionFilesView: View {
     @State private var search = ""
     @State private var sort: Sort = .name
     @State private var isLoading = false
+    @State private var isLoadingPreview = false
     @State private var errorMessage: String?
 
     enum Tab: String, CaseIterable { case changes = "Changes", directories = "Directories" }
@@ -162,7 +163,7 @@ struct SessionFilesView: View {
                                 .padding()
                         } else if let preview {
                             filePreview(preview, path: selected.path)
-                        } else if isLoading {
+                        } else if isLoadingPreview {
                             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
                     } else {
@@ -176,6 +177,7 @@ struct SessionFilesView: View {
         .onAppear { loadEntries() }
         .onChange(of: [tab.rawValue, directory]) { _, _ in
             selected = nil
+            entries = []
             loadEntries()
         }
         .onChange(of: selected) { _, entry in loadPreview(entry) }
@@ -233,13 +235,16 @@ struct SessionFilesView: View {
         preview = nil
         diff = nil
         errorMessage = nil
+        isLoadingPreview = false
         guard let entry, !entry.isDirectory else { return }
+        isLoadingPreview = true
         let browser = browser
         Task {
             let result = await Task.detached(priority: .userInitiated) {
                 Result { (try browser.readFile(entry.path), try? browser.diff(for: entry.path)) }
             }.value
             guard previewRequestID == requestID, selected?.path == entry.path else { return }
+            isLoadingPreview = false
             do {
                 let (data, patch) = try result.get()
                 preview = data
@@ -346,11 +351,7 @@ private struct SessionFileBrowser: Sendable {
     func entries(in directory: String) throws -> [FileEntry] {
         guard isInsideRoot(directory) else { throw BrowserError.invalidPath }
         if let host {
-            let quoted = SSHBackend.shellQuote(directory)
-            let command = "for f in \(quoted)/* \(quoted)/.[!.]* \(quoted)/..?*; do "
-                + "[ -e \"$f\" ] || [ -L \"$f\" ] || continue; "
-                + "if [ -d \"$f\" ]; then printf 'D%s\\0' \"$f\"; "
-                + "else printf 'F%s\\0' \"$f\"; fi; done"
+            let command = remoteFileCommand(directory, listing: true)
             return try run("/usr/bin/ssh", sshArguments(host: host, command: command))
                 .split(separator: 0).prefix(2_000).compactMap { item in
                     guard let kind = item.first,
@@ -391,7 +392,7 @@ private struct SessionFileBrowser: Sendable {
                   let relative = String(data: piece.dropFirst(3), encoding: .utf8) else { continue }
             let path = URL(fileURLWithPath: root).appendingPathComponent(relative).standardizedFileURL.path
             if isInsideRoot(path) {
-                var isDirectory = false
+                var isDirectory = relative.hasSuffix("/")
                 if host == nil {
                     var directoryFlag: ObjCBool = false
                     _ = FileManager.default.fileExists(atPath: path, isDirectory: &directoryFlag)
@@ -406,13 +407,17 @@ private struct SessionFileBrowser: Sendable {
 
     func readFile(_ path: String) throws -> Data {
         guard isInsideRoot(path) else { throw BrowserError.invalidPath }
-        let maxBytes = 2_000_001
+        let maxBytes = Self.previewLimit + 1
         let data: Data
         if let host {
-            let command = "head -c \(maxBytes) -- \(SSHBackend.shellQuote(path))"
+            let command = remoteFileCommand(path, listing: false)
             data = try run("/usr/bin/ssh", sshArguments(host: host, command: command))
         } else {
-            let handle = try FileHandle(forReadingFrom: URL(fileURLWithPath: path))
+            let url = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+            guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+                throw BrowserError.commandFailed("Only regular files can be previewed.")
+            }
+            let handle = try FileHandle(forReadingFrom: url)
             defer { try? handle.close() }
             data = try handle.read(upToCount: maxBytes) ?? Data()
         }
@@ -420,10 +425,38 @@ private struct SessionFileBrowser: Sendable {
         return data
     }
 
+    private static let previewLimit = 2_000_000
+
+    // Resolve links on the host that owns the files. Return each child using
+    // the displayed directory alias so parent navigation stays in the project.
+    private func remoteFileCommand(_ path: String, listing: Bool) -> String {
+        let operation = listing ? """
+            [ -d "$target" ] || exit 1
+            for f in "$target"/* "$target"/.[!.]* "$target"/..?*; do
+                [ -e "$f" ] || [ -L "$f" ] || continue
+                if [ -d "$f" ]; then kind=D; else kind=F; fi
+                printf '%s%s/%s\\0' "$kind" "${2%/}" "${f##*/}"
+            done
+            """ : """
+            [ -f "$target" ] || { echo 'Only regular files can be previewed.' >&2; exit 1; }
+            head -c \(Self.previewLimit + 1) "$target"
+            """
+        let script = """
+            root=$(realpath "$1") || exit 1
+            target=$(realpath "$2") || exit 1
+            case "$target" in
+                "$root"|"${root%/}"/*) ;;
+                *) echo 'File is outside this project.' >&2; exit 1 ;;
+            esac
+            \(operation)
+            """
+        return "sh -c " + [script, "sh", root, path].map(SSHBackend.shellQuote).joined(separator: " ")
+    }
+
     func diff(for path: String) throws -> String {
         guard isInsideRoot(path) else { throw BrowserError.invalidPath }
         let relative = String(path.dropFirst(root.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        return String(decoding: try git(["diff", "HEAD", "--", relative]), as: UTF8.self)
+        return String(decoding: try git(["--literal-pathspecs", "diff", "HEAD", "--", relative]), as: UTF8.self)
     }
 
     private func git(_ arguments: [String]) throws -> Data {
@@ -445,7 +478,7 @@ private struct SessionFileBrowser: Sendable {
         let pathURL = URL(fileURLWithPath: path).standardizedFileURL
         let normalizedRoot = host == nil ? rootURL.resolvingSymlinksInPath().path : rootURL.path
         let normalizedPath = host == nil ? pathURL.resolvingSymlinksInPath().path : pathURL.path
-        return normalizedPath == normalizedRoot || normalizedPath.hasPrefix(normalizedRoot + "/")
+        return normalizedPath == normalizedRoot || normalizedPath.hasPrefix(normalizedRoot == "/" ? "/" : normalizedRoot + "/")
     }
 
     private func run(_ executable: String, _ arguments: [String]) throws -> Data {

@@ -22,9 +22,11 @@ final class ScheduledModelHarness {
     var providers = AgentProviderDescriptor.builtIns
     var selectedSessionID: SessionID?
     var selectedSession: SessionRecord? { sessions.first { $0.id == selectedSessionID } }
+    var selectedProvider: AgentProviderDescriptor? { providers.first { $0.id == selectedSession?.providerID } }
     var queuedPrompts: [QueuedPrompt] = []
     var pendingAttachments: [ImageAttachment] = []
     var scheduledQueueSessionIDs: Set<SessionID> = []
+    var disabledMachineIDs: Set<BackendID> = []
     var pendingSessionChanges: Set<SessionID> = []
     var isSelectedSessionChanging: Bool { selectedSessionID.map(pendingSessionChanges.contains) ?? false }
     var scheduledDispatch: Task<Void, Never>?
@@ -325,6 +327,28 @@ enum ScheduledSubmissionRegression {
               && other.transcriptLoads.isEmpty && other.durableQueue(for: originalID).isEmpty,
               "unselected schedule completion never reloads or switches another selection")
 
+        let missing = SessionRecord(projectID: ProjectID(), providerID: ProviderID("removed-provider"))
+        let available = record()
+        let mixedBackend = ScriptedExecutionBackend(scripts: [.init(stdoutLines: [#"{"type":"turn.completed"}"#])])
+        let mixed = ScheduledModelHarness(store: store, root: root, record: missing, backend: mixedBackend)
+        let paused = try mixed.seedDue("wait for provider")
+        let remote = SessionRecord(providerID: .codex, backendID: BackendID("ssh:disabled"))
+        mixed.disabledMachineIDs.insert(BackendID("ssh:disabled"))
+        mixed.sessions.append(remote)
+        mixed.selectFixture(remote.id)
+        _ = try mixed.seedDue("wait for host")
+        mixed.sessions.append(available)
+        mixed.selectFixture(available.id)
+        _ = try mixed.seedDue("send via available provider")
+        mixed.fireScheduled()
+        await mixed.scheduledDispatch?.value
+        try await eventually { mixed.scheduledDispatch == nil }
+        check(mixedBackend.launchedRequests.count == 1 && mixed.durableQueue(for: available.id).isEmpty
+              && mixed.durableQueue(for: remote.id).count == 1
+              && mixed.durableQueue(for: missing.id).first?.id == paused.id
+              && mixed.durableQueue(for: missing.id).first?.dispatchStartedAt == nil,
+              "unavailable providers and disabled hosts keep their prompts without blocking other sessions")
+
         let blocker = root.appendingPathComponent("own-blocker")
         try Data([0]).write(to: blocker)
         let blocked = ScheduledModelHarness(store: store, root: blocker, record: record(),
@@ -340,6 +364,11 @@ enum ScheduledSubmissionRegression {
         let idle = ScheduledModelHarness(store: store, root: root, record: record(), backend: ordinaryBackend)
         let idleComposer = ScheduledComposerHarness(model: idle)
         idleComposer.draft = "owned idle direct send"
+        idle.providers = []
+        idleComposer.submitDraft()
+        check(idleComposer.draft == "owned idle direct send" && idle.streamTask == nil,
+              "removing the session provider keeps the unsent draft for retry")
+        idle.providers = AgentProviderDescriptor.builtIns
         idleComposer.submitDraft()
         await idle.streamTask?.value
         check(idleComposer.draft.isEmpty && ordinaryBackend.launchedRequests.count == 1

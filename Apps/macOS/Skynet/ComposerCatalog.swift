@@ -115,7 +115,9 @@ enum ComposerCatalog {
             return enumerator.compactMap { value in
                 guard let url = value as? URL,
                       url.pathExtension.lowercased() == "md",
-                      fileName == nil || url.lastPathComponent == fileName else { return nil }
+                      fileName == nil || url.lastPathComponent == fileName,
+                      (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+                else { return nil }
                 let fallbackName = fileName == nil
                     ? url.deletingPathExtension().lastPathComponent
                     : url.deletingLastPathComponent().lastPathComponent
@@ -131,10 +133,11 @@ enum ComposerCatalog {
     }
 
     private static func markdownMetadata(at url: URL, fallbackName: String) -> (name: String, description: String) {
-        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe),
-              let text = String(data: data.prefix(32_768), encoding: .utf8) else {
-            return (fallbackName, "")
-        }
+        guard let file = try? FileHandle(forReadingFrom: url) else { return (fallbackName, "") }
+        defer { try? file.close() }
+        guard let data = try? file.read(upToCount: 32_768) else { return (fallbackName, "") }
+        // The byte limit may split a multibyte character after the front matter.
+        let text = String(decoding: data, as: UTF8.self)
         let lines = text.components(separatedBy: .newlines)
         let name = frontMatterValue("name", lines: lines) ?? fallbackName
         let bodyStart = lines.first == "---"

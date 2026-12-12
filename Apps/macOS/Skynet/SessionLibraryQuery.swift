@@ -3,6 +3,24 @@ import SkynetCore
 
 /// Read-only projections for the sidebar and search.
 enum SessionLibraryQuery {
+    static func initialSelection(
+        projects: [Project], sessions: [SessionRecord], disabled: Set<BackendID>,
+        lastProject: ProjectID?, lastSession: SessionID?
+    ) -> (project: ProjectID?, session: SessionID?) {
+        let enabledProjects = projects.filter {
+            !disabled.contains(BackendID($0.metadata["backendID"] ?? "local"))
+        }
+        let available = sessions.filter { !disabled.contains($0.backendID ?? BackendID("local")) }
+        if let lastSession, let session = available.first(where: { $0.id == lastSession && $0.isArchived != true }),
+           session.projectID == nil || enabledProjects.contains(where: { $0.id == session.projectID }) {
+            return (session.projectID, session.id)
+        }
+        guard let project = enabledProjects.first(where: { $0.id == lastProject }) ?? enabledProjects.first else {
+            return (nil, nil)
+        }
+        return (project.id, Self.sessions(available, in: project, query: "").first?.id)
+    }
+
     static func projects(_ projects: [Project], sessions: [SessionRecord], query: String) -> [Project] {
         var occupied: Set<ProjectID> = []
         var matchingSessions: Set<ProjectID> = []

@@ -85,9 +85,7 @@ public actor CodexSubagentActivityReader {
         case "task_started":
             guard turnID == nil else { return nil }
             if let timestamp = row["timestamp"]?.stringValue {
-                let formatter = ISO8601DateFormatter()
-                formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-                guard let started = formatter.date(from: timestamp), started >= notBefore else { return nil }
+                guard let started = SessionHistoryDiscovery.date(timestamp), started >= notBefore else { return nil }
             } else {
                 // Older dialects only have second-rounded task clocks. Normal
                 // resumed readers also have the stricter captured EOF boundary.

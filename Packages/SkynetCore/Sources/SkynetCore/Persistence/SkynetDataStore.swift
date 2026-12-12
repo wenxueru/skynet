@@ -182,6 +182,8 @@ public struct JSONDiskStore: PersistenceStore {
     }
 
     public func deleteSession(id: SessionID) throws {
+        Self.transcriptWriteLock.lock()
+        defer { Self.transcriptWriteLock.unlock() }
         try JSONFileIO.remove(at: sessionURL(id))
         try JSONFileIO.remove(at: transcriptURL(id))
     }
@@ -198,22 +200,15 @@ public struct JSONDiskStore: PersistenceStore {
 
     public func loadMessages(for session: SessionID) throws -> [Message] {
         let lines = try JSONFileIO.readLines(from: transcriptURL(session))
-        var messages: [Message] = []
-        for line in lines {
-            guard
-                let message = try? StoreEnvelope.decode(
-                    Message.self,
-                    from: line,
-                    migrations: migrations
-                )
-            else {
-                // Torn or corrupt line (crash mid-append, disk issue):
-                // skip it rather than losing the rest of the transcript.
-                continue
-            }
-            messages.append(message)
-        }
-        return messages
+        return try lines.compactMap(decodeMessage)
+    }
+
+    private func decodeMessage(_ line: Data) throws -> Message? {
+        // Skip torn records, but propagate schema and migration errors.
+        // Otherwise the next merge would erase records this build cannot read.
+        guard let envelope = try? JSONFileIO.decoder.decode(StoreEnvelope.self, from: line) else { return nil }
+        let migrated = try envelope.migrated(through: migrations)
+        return try? migrated.unwrap(Message.self)
     }
 
     /// Loads the newest bounded slice of a transcript. `olderCursor` is a byte
@@ -248,13 +243,7 @@ public struct JSONDiskStore: PersistenceStore {
 
         try handle.seek(toOffset: start)
         let data = try handle.read(upToCount: Int(end - start)) ?? Data()
-        let messages = data.split(separator: 0x0A).compactMap { line in
-            try? StoreEnvelope.decode(
-                Message.self,
-                from: Data(line),
-                migrations: migrations
-            )
-        }
+        let messages = try data.split(separator: 0x0A).compactMap(decodeMessage)
         let olderCursor = start > 0 && start < end ? Int64(start) : nil
         return (messages, olderCursor)
     }

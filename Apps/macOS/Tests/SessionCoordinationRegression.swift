@@ -266,6 +266,14 @@ enum SessionCoordinationRegression {
         try require(sessions[0].markedUnreadAt == discovered.updatedAt && sessions[0].messageCount == 2,
                     "new assistant content marks a nonselected session unread")
 
+        var partial = discovered
+        partial.messages.removeLast()
+        partial.messages[0].content.append(.image(ImageAttachment(data: Data([1]), mediaType: "image/png")))
+        try SessionDiscoveryRegistry.merge([snapshot(.local, [partial])],
+            projects: &projects, sessions: &sessions, deletedKeys: [], selectedSessionID: nil, store: store)
+        try require(try store.loadMessages(for: id).map(\.id) == discovered.messages.map(\.id)
+                    && sessions[0].messageCount == 2, "partial image upgrade preserves newer cached turns")
+
         let remote = DiscoveredMachine(id: BackendID("ssh:synthetic-registry"), name: "Fixture", sshAlias: "fixture")
         try SessionDiscoveryRegistry.merge([snapshot(remote, [discovered])],
             projects: &projects, sessions: &sessions, deletedKeys: [], selectedSessionID: nil, store: store)
@@ -308,6 +316,15 @@ enum SessionCoordinationRegression {
         var archived = SessionRecord(projectID: discovered.id, providerID: .codex, title: "Archived needle")
         archived.isArchived = true
         let records = [newest, marked, archived]
+        let disabled = BackendID("ssh:disabled")
+        let remote = Project(name: "Remote", metadata: ["backendID": disabled.rawValue])
+        let hidden = SessionRecord(projectID: remote.id, providerID: .antigravity, backendID: disabled)
+        let restored = SessionLibraryQuery.initialSelection(
+            projects: [remote, discovered], sessions: [hidden] + records, disabled: [disabled],
+            lastProject: remote.id, lastSession: hidden.id
+        )
+        try require(restored.project == discovered.id && restored.session == marked.id,
+                    "startup skips disabled SSH history and restores an enabled project's pinned session")
         let projects = [manual, empty, discovered, pinned]
         try require(SessionLibraryQuery.projects(projects, sessions: records, query: "").map(\.id)
                     == [pinned.id, manual.id, discovered.id], "sidebar visibility and pinned order remain stable")

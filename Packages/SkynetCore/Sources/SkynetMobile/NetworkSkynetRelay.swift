@@ -15,17 +15,9 @@ public actor NetworkSkynetRelay: SkynetRelay, PairingService {
     public nonisolated func connectionEvents() -> AsyncStream<ConnectionState> { connection.stream() }
 
     public func reconnect() async {
+        guard !Task.isCancelled else { return }
         connection.send(.connecting)
-        do {
-            guard case .machine = try await call(.ping) else { throw invalidReply() }
-        } catch {
-            // A semantic rejection still proves the authenticated Mac is reachable.
-            if case SkynetError.relayRejected = error {
-                connection.send(.connected)
-            } else {
-                connection.send(.disconnected(reason: error.localizedDescription))
-            }
-        }
+        _ = try? await call(.ping)
     }
 
     public func projects() async throws -> [Project] {
@@ -178,13 +170,17 @@ public actor NetworkSkynetRelay: SkynetRelay, PairingService {
             }
             let result = try await MobileRelayConnection.call(endpoint: credential.relayEndpoint,
                                                             secret: credential.accessToken, command: command)
-            connection.send(.connected)
+            if !Task.isCancelled { connection.send(.connected) }
             return result
         } catch {
+            // A successful concurrent RPC cancels the monitor's pending ping.
+            // Its cancellation must not replace the newer connected state.
+            guard !Task.isCancelled else { throw error }
             if case SkynetError.relayRejected = error {
                 connection.send(.connected)
-            }
-            if (error as? SkynetError)?.isConnectivityRelated == true {
+            } else if (error as? SkynetError)?.isConnectivityRelated == true {
+                connection.send(.disconnected(reason: error.localizedDescription))
+            } else if case .ping = command {
                 connection.send(.disconnected(reason: error.localizedDescription))
             }
             throw error

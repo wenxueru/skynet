@@ -1,6 +1,22 @@
 import SkynetCore
 
 enum ProviderModelDiscovery {
+    struct Context: Equatable {
+        let provider: AgentProviderDescriptor?
+        let backendID: BackendID?
+        let workingDirectory: String?
+        let revision: Int
+
+        @MainActor
+        init(model: AppModel, revision: Int = 0) {
+            let session = model.selectedSession
+            provider = model.selectedProvider
+            backendID = session?.backendID
+            workingDirectory = session?.workingDirectory
+            self.revision = revision
+        }
+    }
+
     struct Catalog: Sendable {
         var models: [ModelDescriptor] = []
         var defaultEfforts: [ModelID: ReasoningEffort] = [:]

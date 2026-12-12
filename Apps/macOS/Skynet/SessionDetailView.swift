@@ -9,7 +9,6 @@ enum SessionColumn {
 
 struct SessionDetailView: View {
     @Bindable var model: AppModel
-    @State private var draft = ""
     @State private var title = ""
     @State private var isEditingTitle = false
     @FocusState private var isTitleFocused: Bool
@@ -30,10 +29,10 @@ struct SessionDetailView: View {
     }
 
     var body: some View {
-        SessionComposerView(model: model, draft: $draft) {
+        SessionComposerView(model: model, draft: $model.composerText) {
             header
             SessionTranscriptView(model: model, outlineJump: outlineJump) { quote in
-                draft += (draft.isEmpty ? "" : "\n\n") + quote + "\n\n"
+                model.composerText += (model.composerText.isEmpty ? "" : "\n\n") + quote + "\n\n"
             }
         }
         .background(Color(nsColor: .windowBackgroundColor))
@@ -80,7 +79,7 @@ struct SessionDetailView: View {
                let root = model.selectedProject?.rootPath ?? session.workingDirectory {
                 SessionFilesView(session: session, rootPath: root, initialTab: fileBrowserTab) { path in
                     let reference = "`\(path)`"
-                    draft += draft.isEmpty ? reference : " \(reference)"
+                    model.composerText += model.composerText.isEmpty ? reference : " \(reference)"
                 }
             }
         }

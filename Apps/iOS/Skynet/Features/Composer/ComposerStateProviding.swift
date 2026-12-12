@@ -14,6 +14,9 @@ public protocol ComposerStateProviding: AnyObject {
     var queuedPromptCount: Int { get }
     var queuedPrompts: [QueuedPrompt] { get }
     var isQueueFlushing: Bool { get }
+    var canSendNow: Bool { get }
+    var queueRequiresReview: Bool { get }
+    func isUnconfirmed(_ prompt: QueuedPrompt) -> Bool
     var availableModels: [AgentModel] { get }
 
     // MARK: Actions
@@ -30,4 +33,12 @@ public protocol ComposerStateProviding: AnyObject {
     func composerDidRequestSendQueuedPrompt(id: UUID)
 
     func composerDidRequestRemoveQueuedPrompt(id: UUID)
+}
+
+public extension ComposerStateProviding {
+    var canSendNow: Bool {
+        currentConnectionState.isConnected && currentTurnState.acceptsNewPrompt && !isQueueFlushing
+    }
+    var queueRequiresReview: Bool { false }
+    func isUnconfirmed(_ prompt: QueuedPrompt) -> Bool { false }
 }

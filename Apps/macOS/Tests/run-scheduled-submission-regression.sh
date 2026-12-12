@@ -25,7 +25,7 @@ awk 'FNR==NR {
 {print}' Apps/macOS/Skynet/AppModel.swift Apps/macOS/Tests/ScheduledSubmissionRegression.swift |
 awk 'FNR==NR {
     if(/^    private var hasMessageContent:/) section=1;
-    if(/^    private func restoreComposerDraft\(/) section=0;
+    if(/^    private func resetComposerSelection\(/) section=0;
     if(section) submit=submit $0 "\n";
     next
 }

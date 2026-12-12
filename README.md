@@ -7,30 +7,34 @@
 <p align="center">English · <a href="README.zh-CN.md">简体中文</a></p>
 
 <p align="center">
-  <strong>A native workspace for your coding agents.</strong><br>
-  Codex, Claude Code, and Antigravity CLI on your Mac, with a paired iPhone or iPad.
+  <img src="Apps/macOS/Skynet/Assets.xcassets/ProviderCodex.imageset/codex.svg" width="20" height="20" align="absmiddle" alt=""> <strong>Codex</strong> &nbsp; · &nbsp;
+  <img src="Apps/macOS/Skynet/Assets.xcassets/ProviderClaude.imageset/claude.svg" width="20" height="20" align="absmiddle" alt=""> <strong>Claude Code</strong> &nbsp; · &nbsp;
+  <img src="Apps/macOS/Skynet/Assets.xcassets/ProviderAntigravity.imageset/antigravity.png" width="20" height="20" align="absmiddle" alt=""> <strong>Antigravity CLI</strong>
 </p>
+
+<p align="center">Browse and resume sessions from your Mac and SSH hosts in one sidebar.</p>
 
 <p align="center">
   <a href="#demo">Demo</a> ·
   <a href="#what-you-can-do">Features</a> ·
   <a href="#quick-start">Quick start</a> ·
+  <a href="#antigravity-cli">Antigravity setup</a> ·
   <a href="docs/architecture.en.md">Architecture</a>
 </p>
 
 <p align="center"><code>macOS 14+</code> &nbsp; <code>iOS 18+</code> &nbsp; <code>SwiftUI</code> &nbsp; <code>Local + SSH</code></p>
 
-![Skynet workspace: projects, coding sessions, readable tool runs and a native composer](docs/assets/workspace.png)
+![Skynet on Mac with an Antigravity conversation open and Codex and Claude Code sessions in the same sidebar](docs/assets/workspace.png)
 
-Skynet turns CLI-backed coding sessions into a native workspace. Browse projects,
-read conversations, queue follow-ups and work with your code on Mac—or keep a turn moving
-from your phone. Your provider CLI runs on the Mac or an SSH host; Skynet handles the interface.
+Open a session to continue with the same agent on the machine where it started.
+Switch between **Recent** and **Projects**, filter by machine, or press `⌘F` to search.
+Pair an iPhone or iPad to follow progress and respond to approval requests.
 
 ## Demo
 
 ### Mac
 
-![Mac demo: a conversation, queued follow-ups with Steer and reorder controls, and the next response](docs/assets/workflow.gif)
+![Mac demo showing an Antigravity session, queued follow-ups and the next response](docs/assets/workflow.gif)
 
 **Read → queue → continue.** Keep follow-ups visible while a turn is running.
 Use **Steer** when priorities change, or reorder the waiting messages.
@@ -60,13 +64,13 @@ The native composer supports per-session drafts, undo/redo, image attachments, s
 references and model controls. Schedule messages while the App is open, or export
 conversations as JSON or Markdown.
 
-Capabilities vary by provider. Codex Side chat uses its native side-conversation path;
-Claude auxiliary chat uses the CLI.
+Capabilities vary by provider. Codex supports native **Side chat**. Claude Code runs
+auxiliary conversations through its CLI. Antigravity uses [ACP](https://antigravity.google/docs/ide/extensions/acp/)
+to list, read and resume CLI sessions.
 
 ## Quick start
 
-Use macOS 14+ and an installed, authenticated Codex, Claude Code, or Antigravity CLI.
-Build with Xcode 26 or later. Configure custom CLI paths in **Settings**.
+Skynet runs on macOS 14 or later. Building from source requires Xcode 26 or later.
 
 ### Build the macOS app
 
@@ -83,16 +87,21 @@ open DerivedData/Build/Products/Release/Skynet.app
 
 ### Start working
 
-Add a project or open a discovered session, choose a provider, then send a prompt.
-Queue follow-ups while it runs; open code tools from the top-right side-panel button.
+Install and sign in to `codex`, `claude` or [`agy`](#antigravity-cli) on each machine where you plan to use it. **Settings → Agents** lists the built-in agents and lets you add Claude Code-compatible executables.
 
-For SSH sessions, configure a host alias and install/authenticate the provider CLI on that host.
+- **Local project** — In the sidebar, choose **… → Add Project…** and select a folder on your Mac.
+- **SSH project** — Define a host alias in `~/.ssh/config` on your Mac. Verify the host key and make sure SSH can connect without prompting. Remote Codex and Claude Code history also requires `python3` on the host. If the project has no sessions yet, start one with the CLI in the remote project folder.
 
-Skynet uses [Antigravity's Agent Client Protocol](https://antigravity.google/docs/ide/extensions/acp/)
-to list, read, and resume CLI conversations on the Mac and on each SSH host. Sign in
-with `agy acp --login` on each machine. Existing Antigravity App conversations can
-be [copied into the CLI](https://antigravity.google/docs/search/#find-past-conversations-1)
-through `/resume` and **Other**. Press `Y` to import a copy with its own CLI conversation ID.
+Choose **… → Refresh Machines and Sessions** next to **New session**. Open an existing conversation in the sidebar to resume it, or select a project and click **New session** to choose an agent.
+
+Remote file browsing uses `realpath` on the SSH host. Disabling a machine in **Settings → SSH Connections** pauses its scheduled messages. Overdue messages can run when you enable it again.
+
+### Antigravity CLI
+
+Sign in through `agy` on the machine that runs Antigravity. With a personal Google Account, you can also [sign in from a terminal](https://antigravity.google/docs/ide/extensions/acp/#authentication) using `agy acp --login`, including over SSH.
+
+- **Existing CLI session** — Refresh the sidebar and open the session to continue with the same ID.
+- **Antigravity App conversation** — In `agy`, enter `/resume` and press `Tab` to switch to **Other**. Highlight the conversation, press `Enter`, then press `Y` to [import a copy](https://antigravity.google/docs/cli/commands/resume/#importing-from-the-antigravity-app). Refresh Skynet and open the copy. It has its own CLI session ID and a separate history.
 
 ### Connect your phone
 

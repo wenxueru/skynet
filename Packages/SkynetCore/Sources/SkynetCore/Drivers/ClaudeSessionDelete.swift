@@ -18,25 +18,26 @@ public enum ClaudeSessionDelete {
             environment: environment,
             label: "claude-delete:\(sessionID)"
         ))
-        do {
-            let exitCode = try await withThrowingTaskGroup(of: Int32.self) { group in
-                group.addTask { try await process.waitUntilExit() }
-                group.addTask {
-                    try await Task.sleep(for: timeout)
-                    throw SkynetError.executionFailed(reason: "Claude session deletion timed out.")
-                }
-                let code = try await group.next() ?? -1
-                group.cancelAll()
-                return code
+        let exitCode = try await withThrowingTaskGroup(of: Int32.self) { group in
+            group.addTask { try await process.waitUntilExit() }
+            group.addTask {
+                try await Task.sleep(for: timeout)
+                throw SkynetError.executionFailed(reason: "Claude session deletion timed out.")
             }
-            guard exitCode == 0 else {
-                throw SkynetError.executionFailed(
-                    reason: "Claude session was not found or could not be deleted (exit \(exitCode))."
-                )
+            defer { group.cancelAll() }
+            do {
+                return try await group.next() ?? -1
+            } catch {
+                // Local waitUntilExit only resumes when the process exits.
+                // Terminate before leaving the group and joining that waiter.
+                await process.terminate()
+                throw error
             }
-        } catch {
-            await process.terminate()
-            throw error
+        }
+        guard exitCode == 0 else {
+            throw SkynetError.executionFailed(
+                reason: "Claude session was not found or could not be deleted (exit \(exitCode))."
+            )
         }
     }
 

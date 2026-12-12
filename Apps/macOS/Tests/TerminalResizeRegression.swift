@@ -157,6 +157,13 @@ enum TerminalResizeRegression {
             throw Failure(message: "foreground PID/parent/group evidence missing")
         }
         print("LIVE: owned shell \(shellPID), foreground job \(jobPID), separate group \(getpgid(jobPID)), sibling \(siblingIdentity.pid)")
+        // A sleeping foreground job does not drain terminal input. A paste
+        // larger than the PTY buffer must still leave Stop responsive.
+        let pasteTime = Date()
+        controller.pasteLargeInput()
+        guard Date().timeIntervalSince(pasteTime) < 2 else {
+            throw Failure(message: "paste blocked the main actor")
+        }
         let stopTime = Date()
         controller.stop()
         try await eventually("foreground job and shell absent after Stop", timeout: 5) {
@@ -196,4 +203,5 @@ enum TerminalResizeRegression {
 // production visibility or adding a diagnostic API to the installed app.
 extension TerminalController {
     fileprivate var regressionForegroundGroup: pid_t { tcgetpgrp(masterFD) }
+    fileprivate func pasteLargeInput() { send(String(repeating: "x", count: 256 * 1024)) }
 }

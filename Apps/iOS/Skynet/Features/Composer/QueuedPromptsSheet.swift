@@ -24,7 +24,9 @@ struct QueuedPromptsSheet: View {
 
                         Section {
                             Text(
-                                "Queued prompts send automatically, in order, as soon as the Mac is reachable and the current turn finishes."
+                                state.queueRequiresReview
+                                    ? "Automatic sending is paused. Check the conversation before retrying or removing a prompt."
+                                    : "Queued prompts send in order when the Mac is reachable and the current turn finishes."
                             )
                             .font(.footnote)
                             .foregroundStyle(Color.secondary)
@@ -60,6 +62,7 @@ struct QueuedPromptsSheet: View {
                         .font(.footnote.weight(.medium))
                 }
                 .buttonStyle(.bordered)
+                .disabled(!state.canSendNow)
                 .accessibilityIdentifier(A11yID.Composer.queuedRowSendNow(prompt.id))
 
                 Button(role: .destructive) {
@@ -69,6 +72,7 @@ struct QueuedPromptsSheet: View {
                         .font(.footnote.weight(.medium))
                 }
                 .buttonStyle(.bordered)
+                .disabled(state.isQueueFlushing)
                 .accessibilityIdentifier(A11yID.Composer.queuedRemove(prompt.id))
             }
         }
@@ -77,6 +81,7 @@ struct QueuedPromptsSheet: View {
     }
 
     private func reasonTitle(for prompt: QueuedPrompt) -> String {
+        if state.isUnconfirmed(prompt) { return "Delivery unconfirmed" }
         switch prompt.reason {
         case .offline: return "Waiting for connection"
         case .turnBusy: return "Waiting for turn"

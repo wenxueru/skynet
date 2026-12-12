@@ -170,7 +170,8 @@ public actor CodexSideConversation {
 
     private func receive(_ line: String, generation token: UUID) async {
         guard token == generation, let frame = CodexAppServerBridge.decode(line) else { return }
-        if let id = frame["id"]?.intValue, let continuation = pending.removeValue(forKey: id) {
+        if frame["method"] == nil, let id = frame["id"]?.intValue,
+           let continuation = pending.removeValue(forKey: id) {
             timeouts.removeValue(forKey: id)?.cancel()
             if let error = frame["error"] {
                 continuation.resume(throwing: failure(error["message"]?.stringValue ?? "Codex request failed"))

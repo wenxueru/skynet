@@ -67,7 +67,7 @@ public struct BlobStore: Sendable {
     }
 
     /// Uses the same SHA-256 key for persisted blobs and transcript matching.
-    static func contentID(for data: Data) -> String {
+    package static func contentID(for data: Data) -> String {
         SHA256.hash(data: data)
             .map { String(format: "%02x", $0) }
             .joined()

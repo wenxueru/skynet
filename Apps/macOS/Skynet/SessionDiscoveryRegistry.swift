@@ -101,10 +101,13 @@ enum SessionDiscoveryRegistry {
                     record.markedUnreadAt = discovered.updatedAt
                 }
                 var needsImageUpgrade = false
+                // A partial snapshot can contain images but omit newer cached turns.
                 if !shouldReplaceMessages,
+                   discoveredMessageCount == previousMessageCount,
                    discovered.messages.contains(where: Self.containsImage) {
-                    needsImageUpgrade = !(try store.loadMessages(for: record.id))
-                        .contains(where: Self.containsImage)
+                    let cached = try store.loadMessages(for: record.id)
+                    needsImageUpgrade = cached.count <= discoveredMessageCount
+                        && !cached.contains(where: Self.containsImage)
                 }
                 if !discovered.messages.isEmpty, shouldReplaceMessages || needsImageUpgrade {
                     record.messageCount = discoveredMessageCount

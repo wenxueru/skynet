@@ -151,7 +151,7 @@ private enum SSHConfigLoader {
         consume(text)
 
         for rawLine in text.components(separatedBy: .newlines) {
-            let line = rawLine.split(separator: "#", maxSplits: 1).first.map(String.init) ?? ""
+            let line = rawLine.prefix { $0 != "#" }
             let fields = line.split(whereSeparator: \Character.isWhitespace).map(String.init)
             guard fields.first?.lowercased() == "include" else { continue }
             for pattern in fields.dropFirst() {
@@ -225,43 +225,49 @@ enum RemoteSessionDiscovery {
     static func discover(
         host: String, launcher: any ExecutionBackend = LocalProcessBackend()
     ) async throws -> [DiscoveredSession] {
+        let decoder = JSONDecoder()
+        var sessions = [DiscoveredSession]()
+        try await runSSH(
+            host: host, launcher: launcher, timeout: 3,
+            command: "python3 -c \(SSHBackend.shellQuote(remoteScript))",
+            label: "session-discovery", operation: "Remote session discovery on \(host)"
+        ) { line in
+            guard let wire = try? decoder.decode(WireSession.self, from: Data(line.utf8)),
+                  let providerID = providerID(wire.provider) else { return }
+            sessions.append(discoveredSession(wire, providerID: providerID))
+        }
+        return sessions
+    }
+
+    private static func runSSH(
+        host: String, launcher: any ExecutionBackend, timeout: Int,
+        command: String, label: String, operation: String, onLine: (String) -> Void
+    ) async throws {
         try Task.checkCancellation()
         let process = try await launcher.launch(ExecutionRequest(
             executable: "/usr/bin/ssh",
             arguments: [
-                "-oBatchMode=yes",
-                "-oConnectTimeout=3",
-                "-oConnectionAttempts=1",
+                "-oBatchMode=yes", "-oConnectTimeout=\(timeout)", "-oConnectionAttempts=1",
                 "-oStrictHostKeyChecking=yes",
-            ] + SSHBackend.connectionReuseOptions + [
-                "--",
-                host,
-                "python3 -c \(SSHBackend.shellQuote(remoteScript))",
-            ],
-            stdinMode: .closed,
-            label: "session-discovery"
+            ] + SSHBackend.connectionReuseOptions + ["--", host, command],
+            stdinMode: .closed, label: label
         ))
-        return try await withTaskCancellationHandler {
+        try await withTaskCancellationHandler {
             do {
                 async let stderr = collectDiagnostics(from: process.stderrLines)
-                let decoder = JSONDecoder()
-                var sessions = [DiscoveredSession]()
                 for try await line in process.stdoutLines {
                     try Task.checkCancellation()
-                    guard let wire = try? decoder.decode(WireSession.self, from: Data(line.utf8)),
-                          let providerID = providerID(wire.provider) else { continue }
-                    sessions.append(discoveredSession(wire, providerID: providerID))
+                    onLine(line)
                 }
                 let exitCode = try await process.waitUntilExit()
                 let diagnostics = try await stderr
                 try Task.checkCancellation()
                 guard exitCode == 0 else {
                     throw SkynetError.executionFailed(reason: SSHBackend.failureReason(
-                        operation: "Remote session discovery on \(host)", exitCode: exitCode,
+                        operation: operation, exitCode: exitCode,
                         stderr: diagnostics
                     ))
                 }
-                return sessions
             } catch {
                 await process.terminate()
                 throw error
@@ -309,56 +315,31 @@ enum RemoteSessionDiscovery {
 
     static func transcriptPage(
         for record: SessionRecord,
-        before cursor: Int64? = nil
+        before cursor: Int64? = nil,
+        launcher: any ExecutionBackend = LocalProcessBackend()
     ) async throws -> SessionTranscriptPage? {
         guard let backendID = record.backendID?.rawValue,
               backendID.hasPrefix("ssh:"),
               let token = record.providerResumeToken else { return nil }
         let host = String(backendID.dropFirst("ssh:".count))
         let provider = record.providerID.rawValue
-        return try await Task.detached(priority: .userInitiated) {
-            let process = Process()
-            let stdout = Pipe()
-            let stderr = Pipe()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
-            process.arguments = [
-                "-oBatchMode=yes", "-oConnectTimeout=5", "-oStrictHostKeyChecking=yes",
-            ] + SSHBackend.connectionReuseOptions + [
-                "--", host,
-                "python3 -c \(SSHBackend.shellQuote(fullTranscriptScript)) "
-                    + "\(SSHBackend.shellQuote(provider)) \(SSHBackend.shellQuote(token)) "
-                    + "\(cursor.map { String($0) } ?? "latest")",
-            ]
-            process.standardOutput = stdout
-            process.standardError = stderr
-            try process.run()
-            let diagnostics = ProcessDiagnosticsReader(handle: stderr.fileHandleForReading)
-            defer {
-                if process.isRunning {
-                    process.terminate()
-                    process.waitUntilExit()
-                }
-                _ = try? diagnostics.finish()
-            }
-            let output = stdout.fileHandleForReading.readDataToEndOfFile()
-            let errorData = try diagnostics.finish()
-            process.waitUntilExit()
-            guard process.terminationStatus == 0 else {
-                throw SkynetError.executionFailed(
-                    reason: SSHBackend.failureReason(
-                        operation: "Remote transcript loading",
-                        exitCode: process.terminationStatus,
-                        stderr: String(decoding: errorData, as: UTF8.self)
-                    )
-                )
-            }
-            return try SessionTranscriptPageParser.parse(
-                output,
-                for: record,
-                temporaryFilePrefix: "skynet-remote-page",
-                invalidPageMessage: "Remote transcript page was invalid."
-            )
-        }.value
+        var output = Data()
+        try await runSSH(
+            host: host, launcher: launcher, timeout: 5,
+            command: "python3 -c \(SSHBackend.shellQuote(fullTranscriptScript)) "
+                + "\(SSHBackend.shellQuote(provider)) \(SSHBackend.shellQuote(token)) "
+                + "\(cursor.map { String($0) } ?? "latest")",
+            label: "session-transcript", operation: "Remote transcript loading"
+        ) { line in
+            output.append(contentsOf: line.utf8)
+            output.append(0x0A)
+        }
+        return try SessionTranscriptPageParser.parse(
+            output,
+            for: record,
+            temporaryFilePrefix: "skynet-remote-page",
+            invalidPageMessage: "Remote transcript page was invalid."
+        )
     }
 
     private static let fullTranscriptScript = #"""

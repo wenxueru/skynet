@@ -6,9 +6,8 @@ import SkynetCore
 enum RemotePipeFixture {
     private static let lock = NSLock()
     private static var script = ""
-    private static var watchdog: DispatchWorkItem?
-    private static var discoveryWatchdog: Task<Void, Never>?
-    private static var discoveryStarted = false
+    private static var watchdog: Task<Void, Never>?
+    private static var started = false
     private static var timedOut = false
 
     static func configure(output: String, failure: Bool = false, keepRunning: Bool = false) {
@@ -19,7 +18,7 @@ enum RemotePipeFixture {
             + "print STDOUT decode_base64('\(encoded)'); "
             + (keepRunning ? "sleep 30; " : "")
             + "exit \(failure ? 7 : 0);"
-        discoveryStarted = false
+        started = false
         timedOut = false
     }
 
@@ -34,48 +33,25 @@ enum RemotePipeFixture {
             fixtureRequest.arguments = lock.withLock { ["-MMIME::Base64", "-e", script] }
             let process = try LocalProcessBackend().launch(fixtureRequest)
             lock.withLock {
-                discoveryWatchdog = Task {
+                watchdog = Task {
                     do { try await Task.sleep(for: .seconds(3)) }
                     catch { return }
                     lock.withLock { timedOut = true }
                     await process.terminate()
                 }
-                discoveryStarted = true
+                started = true
             }
             return process
         }
     }
 
-    static var didStartDiscovery: Bool { lock.withLock { discoveryStarted } }
-
-    static func replaceLaunch(_ process: Process) {
-        lock.lock()
-        defer { lock.unlock() }
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
-        process.arguments = ["-MMIME::Base64", "-e", script]
-    }
-
-    static func watch(_ process: Process) {
-        let item = DispatchWorkItem {
-            lock.lock()
-            defer { lock.unlock() }
-            guard process.isRunning else { return }
-            timedOut = true
-            process.terminate()
-        }
-        lock.lock()
-        watchdog = item
-        lock.unlock()
-        DispatchQueue.global().asyncAfter(deadline: .now() + 3, execute: item)
-    }
+    static var didStart: Bool { lock.withLock { started } }
 
     static func finish() -> Bool {
         lock.lock()
         defer { lock.unlock() }
         watchdog?.cancel()
         watchdog = nil
-        discoveryWatchdog?.cancel()
-        discoveryWatchdog = nil
         return timedOut
     }
 }
@@ -93,6 +69,18 @@ private enum RemoteDiscoveryPipeRegression {
             print("\(value ? "PASS" : "FAIL"): \(label)")
             if !value { failures.append(label) }
         }
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let ssh = home.appendingPathComponent(".ssh")
+        try FileManager.default.createDirectory(at: ssh, withIntermediateDirectories: true)
+        try "# Include disabled\nInclude active # enabled\n".write(
+            to: ssh.appendingPathComponent("config"), atomically: true, encoding: .utf8)
+        for alias in ["disabled", "active"] {
+            try "Host \(alias)".write(to: ssh.appendingPathComponent(alias), atomically: true, encoding: .utf8)
+        }
+        let machines = MacSessionDiscovery.cachedMachines(projects: [], sessions: [], homeDirectory: home)
+        expect(machines.compactMap(\.sshAlias) == ["active"], "ignore commented SSH Include directives")
+
         let host = "fixture-not-a-real-host"
         let launcher = RemotePipeFixture.Launcher()
         RemotePipeFixture.configure(output: #"{"provider":"codex","id":"fixture-session","title":"fixture","cwd":"/private/tmp","messages":[{"role":"user","text":"DISCOVERY_OK"}]}"# + "\n")
@@ -111,39 +99,42 @@ private enum RemoteDiscoveryPipeRegression {
         {"timestamp":"2026-10-04T10:00:00Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"PAGE_OK"}]}}
 
         """)
-        let page = try? await RemoteSessionDiscovery.transcriptPage(for: record)
+        let page = try? await RemoteSessionDiscovery.transcriptPage(for: record, launcher: launcher)
         expect(!RemotePipeFixture.finish(), "page large stderr exits without watchdog")
         expect(page?.olderCursor == 31, "actual page parser preserves older cursor")
         expect(page?.session.messages.first?.plainText == "PAGE_OK", "actual page parser preserves transcript")
 
         for operation in ["discovery", "page"] {
-            RemotePipeFixture.configure(output: "", failure: true)
-            var reason: String?
-            do {
+            @Sendable func runOperation() async throws {
                 if operation == "discovery" {
                     _ = try await RemoteSessionDiscovery.discover(host: host, launcher: launcher)
                 } else {
-                    _ = try await RemoteSessionDiscovery.transcriptPage(for: record)
+                    _ = try await RemoteSessionDiscovery.transcriptPage(for: record, launcher: launcher)
                 }
-            } catch SkynetError.executionFailed(let text) { reason = text }
+            }
+
+            RemotePipeFixture.configure(output: "", failure: true)
+            var reason: String?
+            do { try await runOperation() }
+            catch SkynetError.executionFailed(let text) { reason = text }
             expect(!RemotePipeFixture.finish(), "\(operation) nonzero child exits without watchdog")
             expect(reason?.contains("PIPE_ERROR:") == true, "\(operation) failure preserves diagnostic")
             expect((reason?.utf8.count ?? 0) > 262144, "\(operation) retains full existing error semantics")
-        }
 
-        RemotePipeFixture.configure(output: "", keepRunning: true)
-        let cancelledDiscovery = Task { try await RemoteSessionDiscovery.discover(host: host, launcher: launcher) }
-        let launchDeadline = ContinuousClock.now + .seconds(2)
-        while !RemotePipeFixture.didStartDiscovery, ContinuousClock.now < launchDeadline {
-            try await Task.sleep(for: .milliseconds(10))
+            RemotePipeFixture.configure(output: "", keepRunning: true)
+            let task = Task { try await runOperation() }
+            let launchDeadline = ContinuousClock.now + .seconds(2)
+            while !RemotePipeFixture.didStart, ContinuousClock.now < launchDeadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            expect(RemotePipeFixture.didStart, "\(operation) process launches before cancellation")
+            task.cancel()
+            var wasCancelled = false
+            do { try await task.value }
+            catch is CancellationError { wasCancelled = true }
+            expect(wasCancelled, "cancelling \(operation) propagates CancellationError")
+            expect(!RemotePipeFixture.finish(), "cancelling \(operation) terminates the process before the watchdog")
         }
-        expect(RemotePipeFixture.didStartDiscovery, "discovery process launches before cancellation")
-        cancelledDiscovery.cancel()
-        var wasCancelled = false
-        do { _ = try await cancelledDiscovery.value }
-        catch is CancellationError { wasCancelled = true }
-        expect(wasCancelled, "cancelling discovery propagates CancellationError")
-        expect(!RemotePipeFixture.finish(), "cancelling discovery terminates the process before the watchdog")
 
         if !failures.isEmpty { throw FixtureFailure(labels: failures) }
     }

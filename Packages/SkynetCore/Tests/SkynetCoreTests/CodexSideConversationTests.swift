@@ -13,6 +13,7 @@ struct CodexSideConversationTests {
             switch frame["method"]?.stringValue {
             case "initialize": result = [:]
             case "thread/fork":
+                process.emitStdout(#"{"id":1,"method":"item/permissions/requestApproval","params":{}}"#)
                 if rejectFork {
                     let error: JSONValue = ["id": id, "error": ["message": "fork refused"]]
                     process.emitStdout(String(data: try! JSONEncoder().encode(error), encoding: .utf8)!)
@@ -50,6 +51,7 @@ struct CodexSideConversationTests {
         #expect(initialize["params"]?["clientInfo"]?["title"] == .string("Skynet"))
         #expect(frames.contains { $0["method"]?.stringValue == "initialized" })
         #expect(frames.filter { $0["method"]?.stringValue == "thread/fork" }.count == 1)
+        #expect(frames.contains { $0["id"]?.intValue == 1 && $0["error"]?["code"]?.intValue == -32601 })
         #expect(!frames.contains { $0["method"]?.stringValue == "thread/resume" })
         let fork = try #require(frames.first { $0["method"]?.stringValue == "thread/fork" })
         #expect(fork["id"]?.intValue == 1)

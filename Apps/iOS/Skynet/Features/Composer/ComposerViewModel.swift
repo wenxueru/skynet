@@ -54,9 +54,7 @@ public final class ComposerViewModel {
     /// The action the send button should perform for the current draft.
     public var sendAction: SendAction {
         guard !isDraftEmpty else { return .disabled }
-        guard state.currentConnectionState.isConnected else { return .queue }
-        guard state.currentTurnState.acceptsNewPrompt else { return .queue }
-        return .send
+        return state.canSendNow ? .send : .queue
     }
 
     /// Icon + label for the primary button, matching `sendAction`.

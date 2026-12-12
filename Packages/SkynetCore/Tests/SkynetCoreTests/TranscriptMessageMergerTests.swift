@@ -1,5 +1,6 @@
 import Foundation
 import SkynetCore
+import SkynetCoreDoubles
 import Testing
 
 @Suite("Transcript message merge")
@@ -218,6 +219,7 @@ struct TranscriptMessageMergerTests {
             directory: temporaryDirectory.url.appendingPathComponent("blobs", isDirectory: true)
         )
         let blob = try blobStore.store(imageData, mediaType: "image/png", fileName: "icon.png")
+        #expect(try InMemoryStore().storeBlob(imageData, mediaType: "image/png", fileName: "icon.png") == blob)
         let cachedAttachment = ImageAttachment(
             id: UUID(),
             payload: .blob(blob),

@@ -43,7 +43,8 @@ public final class SessionViewModel: ComposerStateProviding {
     private var observationGeneration = 0
     private var hasSnapshot = false
     private var snapshotError: String?
-    private var queueRequiresReview = false
+    private var pausedAfterTurn = false
+    private var deliveryErrors: [UUID: String] = [:]
 
     public private(set) var availableModels: [AgentModel] = []
 
@@ -256,10 +257,10 @@ public final class SessionViewModel: ComposerStateProviding {
         case .awaitingPermission:
             await liveActivities.updateTurnActivity(state: state, summary: latestAssistantText)
         case .canceling:
-            queueRequiresReview = true
+            pausedAfterTurn = true
             await liveActivities.updateTurnActivity(state: state, summary: latestAssistantText)
         case .failed:
-            queueRequiresReview = true
+            pausedAfterTurn = true
             await liveActivities.endTurnActivity(sessionID: currentSession.id)
         }
     }
@@ -297,6 +298,17 @@ public final class SessionViewModel: ComposerStateProviding {
     public var queuedPrompts: [QueuedPrompt] { queue.prompts }
     public var isQueueFlushing: Bool { queue.isFlushing }
 
+    public var canSendNow: Bool {
+        hasSnapshot && currentConnectionState.isConnected && currentSession.state.acceptsNewPrompt
+            && !isSending && !queue.isFlushing
+    }
+
+    public var queueRequiresReview: Bool { pausedAfterTurn || !deliveryErrors.isEmpty }
+
+    public func isUnconfirmed(_ prompt: QueuedPrompt) -> Bool {
+        deliveryErrors[prompt.payload.dispatchID] != nil
+    }
+
     public func composerDidRequestSend(_ payload: PromptPayload) {
         Task { await send(payload) }
     }
@@ -321,12 +333,17 @@ public final class SessionViewModel: ComposerStateProviding {
     }
 
     public func composerDidRequestSendQueuedPrompt(id: UUID) {
-        guard let entry = queue.take(id) else { return }
-        Task { await send(entry.payload) }
+        Task {
+            guard eventsTask != nil, canSendNow, let entry = queue.take(id) else { return }
+            await send(entry.payload)
+        }
     }
 
     public func composerDidRequestRemoveQueuedPrompt(id: UUID) {
-        queue.remove(id)
+        guard !queue.isFlushing, let removed = queue.take(id) else { return }
+        clearDeliveryError(for: removed.payload)
+        if queue.isEmpty { pausedAfterTurn = false }
+        flushQueue()
     }
 
     // MARK: - Sending
@@ -341,7 +358,7 @@ public final class SessionViewModel: ComposerStateProviding {
             Log.composer.info("Prompt queued: offline")
             return
         }
-        guard hasSnapshot, currentSession.state.acceptsNewPrompt, !isSending, !queue.isFlushing else {
+        guard canSendNow else {
             queue.enqueue(payload, reason: .turnBusy)
             Log.composer.info("Prompt queued: turn busy")
             return
@@ -351,13 +368,24 @@ public final class SessionViewModel: ComposerStateProviding {
         defer { isSending = false }
         do {
             try await relay.sendPrompt(payload, to: currentSession.id)
-            queueRequiresReview = false
+            clearDeliveryError(for: payload)
+            pausedAfterTurn = false
             await applyTurnState(.running)
         } catch {
-            queueRequiresReview = true
-            errorBanner = "Couldn't confirm delivery. The prompt is queued for review. \(error.localizedDescription)"
-            Log.composer.error("Send failed: \(error.localizedDescription)")
+            holdForReview(payload, error: error)
             queue.enqueue(payload, reason: .offline)
+        }
+    }
+
+    private func holdForReview(_ payload: PromptPayload, error: Error) {
+        let message = "Couldn't confirm delivery. The prompt is queued for review. \(error.localizedDescription)"
+        deliveryErrors[payload.dispatchID] = message
+        errorBanner = message
+    }
+
+    private func clearDeliveryError(for payload: PromptPayload) {
+        if let message = deliveryErrors.removeValue(forKey: payload.dispatchID), errorBanner == message {
+            errorBanner = deliveryErrors.values.first
         }
     }
 
@@ -384,7 +412,7 @@ public final class SessionViewModel: ComposerStateProviding {
                             await self.applyTurnState(.running)
                         }
                     } catch {
-                        self.queueRequiresReview = true
+                        self.holdForReview(prompt.payload, error: error)
                         throw error
                     }
                 }
@@ -397,7 +425,7 @@ public final class SessionViewModel: ComposerStateProviding {
     public func cancelTurn() async {
         guard currentSession.state.isBusy, !isCanceling else { return }
         isCanceling = true
-        queueRequiresReview = true
+        pausedAfterTurn = true
         defer { isCanceling = false }
         do {
             try await relay.cancelCurrentTurn(in: currentSession.id)

@@ -217,9 +217,10 @@ struct SessionHistoryDiscoveryTests {
 
     @Test func sshConfigReturnsOnlyLiteralHostsInOrder() {
         let config = """
+        # Host disabled
         Host *
           ServerAliveInterval 30
-        Host build-a build-b *.internal !blocked
+        Host build-a build-b *.internal !blocked # build-c
           User runner
         host build-a
         """

@@ -66,7 +66,9 @@ public struct StoreEnvelope: Codable, Hashable, Sendable {
             guard
                 let migration = migrations.first(where: {
                     $0.fromVersion == current.schemaVersion
-                })
+                }),
+                migration.toVersion > current.schemaVersion,
+                migration.toVersion <= Self.currentSchemaVersion
             else {
                 throw SkynetError.unsupportedStoreSchema(
                     found: current.schemaVersion,

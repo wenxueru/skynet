@@ -45,11 +45,12 @@ struct CodexSubagentActivityReaderTests {
         }
     }
 
-    @Test func preciseTimestampsExcludeASameSecondHistoricalForkTurn() async throws {
+    @Test(arguments: ["1970-01-01T00:01:40.100Z", "1970-01-01T00:01:40Z"])
+    func preciseTimestampsExcludeASameSecondHistoricalForkTurn(timestamp: String) async throws {
         try await fixture { url, append in
             try append(#"{"timestamp":"1970-01-01T00:01:39.900Z","type":"event_msg","payload":{"type":"task_started","turn_id":"old","started_at":99}}"# + "\n"
                        + activity("started", turn: "old") + end("old"))
-            try append(#"{"timestamp":"1970-01-01T00:01:40.100Z","type":"event_msg","payload":{"type":"task_started","turn_id":"current","started_at":100}}"# + "\n"
+            try append(#"{"timestamp":"\#(timestamp)","type":"event_msg","payload":{"type":"task_started","turn_id":"current","started_at":100}}"# + "\n"
                        + activity("started"))
             let reader = try CodexSubagentActivityReader(url: url, parentThreadID: "parent", notBefore: date, startAtEnd: false)
             #expect(try await drain(reader).map(\.status) == [.running])

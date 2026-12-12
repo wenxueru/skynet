@@ -4,6 +4,42 @@ import Testing
 
 @Suite("Transcript pagination")
 struct JSONDiskStorePagingTests {
+    @Test func appendAfterTornRecordKeepsTheNextMessageReadable() throws {
+        let directory = try TempDirectory()
+        let store = try JSONDiskStore(rootURL: directory.url)
+        let id = SessionID()
+        let before = Message(origin: .user, content: [.text("before")])
+        let after = Message(origin: .agent, content: [.text("after")])
+        try store.appendMessage(before, to: id)
+        let url = directory.url.appendingPathComponent("sessions/\(id).jsonl")
+        var log = try Data(contentsOf: url)
+        log.append(Data(#"{"schemaVersion":"#.utf8))
+        try log.write(to: url)
+
+        try store.appendMessage(after, to: id)
+        #expect(try store.loadMessages(for: id) == [before, after])
+        #expect(try store.loadMessagesPage(for: id, byteLimit: 1).messages == [after])
+    }
+
+    @Test func mergePreservesTranscriptFromANewerBuild() throws {
+        let directory = try TempDirectory()
+        let store = try JSONDiskStore(rootURL: directory.url)
+        let id = SessionID()
+        try store.replaceMessages([], for: id)
+        let url = directory.url.appendingPathComponent("sessions/\(id).jsonl")
+        let current = StoreEnvelope.currentSchemaVersion
+        let envelope = StoreEnvelope(schemaVersion: current + 1, payload: ["newField": true])
+        let log = try JSONEncoder().encode(envelope)
+        try log.write(to: url)
+
+        let error = SkynetError.unsupportedStoreSchema(found: current + 1, supported: current)
+        #expect(throws: error) { try store.loadMessagesPage(for: id) }
+        #expect(throws: error) {
+            try store.mergeMessages([Message(origin: .user, content: [.text("import")])], for: id)
+        }
+        #expect(try Data(contentsOf: url) == log)
+    }
+
     @Test func correlatedCopyRepairReportsNegativeCountAndMetadataOnlyCursorInvalidation() throws {
         let directory = try TempDirectory()
         let store = try JSONDiskStore(rootURL: directory.url)

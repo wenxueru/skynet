@@ -18,45 +18,55 @@ extension AppModel {
         let api = Project(name: "API service", rootPath: "/workspace/api")
         let docs = Project(name: "Documentation", rootPath: "/workspace/docs")
         projects = [website, api, docs]
+        let now = Date()
         sessions = [
-            SessionRecord(projectID: website.id, providerID: .codex, effort: .high,
-                          codexApprovalMode: .manual, title: "Build a better onboarding flow"),
-            SessionRecord(projectID: website.id, providerID: .claudeCode, title: "Review accessibility"),
+            SessionRecord(projectID: website.id, providerID: .antigravity, title: "Simplify onboarding"),
             SessionRecord(projectID: api.id, providerID: .codex, title: "Add request validation"),
-            SessionRecord(projectID: docs.id, providerID: .claudeCode, title: "Polish the quick start"),
+            SessionRecord(projectID: website.id, providerID: .claudeCode, title: "Review accessibility"),
+            SessionRecord(projectID: docs.id, providerID: .antigravity, title: "Polish the quick start"),
         ]
+        for index in sessions.indices {
+            let date = now.addingTimeInterval(-3600 * Double(index))
+            sessions[index].createdAt = date
+            sessions[index].updatedAt = date
+        }
         selectedProjectID = website.id
         selectedSessionID = sessions[0].id
-        activeTurnSessionID = selectedSessionID
-        liveSessionID = selectedSessionID
-        let call = ToolCall(name: "exec_command", input: ["cmd": "npm test -- onboarding"])
+        let call = ToolCall(name: "run_command", input: ["command": "npm test -- onboarding"])
         messages = [
             Message(origin: .user, content: [.text("Make onboarding feel simpler. Keep the changes focused and test the new flow.")]),
             Message(origin: .agent, content: [.text("I'll review the existing flow, simplify the first step, and check the tests before wrapping up.")]),
             Message(origin: .agent, content: [.toolCall(call)]),
             Message(origin: .toolResult, content: [.toolResult(toolCallID: call.id,
                 content: "Onboarding suite: 12 tests passed", isError: false)]),
-            Message(origin: .agent, content: [.text("### A clearer first step\n\n- One primary action instead of competing buttons.\n- Shorter labels and accessible focus states.\n- Existing validation and error messages preserved.\n\nThe onboarding tests pass. The changes are ready to review.")]),
+            Message(origin: .agent, content: [.text("### A clearer first step\n\n- One primary action with a shorter label.\n- Visible focus states for keyboard users.\n- Existing validation and error messages preserved.\n\nAll 12 onboarding tests pass.")]),
         ]
     }
 
+    private static let demoFollowUps = [
+        (prompt: "Also check the mobile layout.", reply: "At 320 pixels wide, the primary button fits without horizontal scrolling."),
+        (prompt: "Then summarize the changes for review.", reply: "One primary action, shorter labels and clearer keyboard focus. All 12 tests pass."),
+    ]
+
     func showReadmeQueue() {
+        resetLiveState(for: selectedSessionID)
+        activeTurnSessionID = selectedSessionID
         isRunning = true
         workingSince = Date().addingTimeInterval(-8)
         liveText = "I'm checking the keyboard navigation and focus states next."
-        queuedPrompts = [
-            QueuedPrompt(text: "Also check the mobile layout.", attachments: []),
-            QueuedPrompt(text: "Then summarize the changes for review.", attachments: []),
-        ]
+        queuedPrompts = Self.demoFollowUps.map { QueuedPrompt(text: $0.prompt, attachments: []) }
     }
 
     func finishReadmeDemo() {
         isRunning = false
+        activeTurnSessionID = nil
         workingSince = nil
-        liveText = ""
+        resetLiveState()
         queuedPrompts = []
-        messages.append(Message(origin: .user, content: [.text("Also check the mobile layout.")]))
-        messages.append(Message(origin: .agent, content: [.text("The layout stays readable on smaller screens. Keyboard focus and the primary action remain easy to find.")]))
+        for (prompt, reply) in Self.demoFollowUps {
+            messages.append(Message(origin: .user, content: [.text(prompt)]))
+            messages.append(Message(origin: .agent, content: [.text(reply)]))
+        }
     }
 }
 
@@ -101,7 +111,7 @@ enum ReadmeDemo {
         let output = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         let model = AppModel()
         model.prepareReadmeDemo()
-        let view = NSHostingView(rootView: DemoScene(model: model, caption: "Your coding sessions, in one native workspace"))
+        let view = NSHostingView(rootView: DemoScene(model: model, caption: "Antigravity, Codex and Claude Code in one sidebar"))
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 1320, height: 860),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.title = "Skynet — Offline README demo"

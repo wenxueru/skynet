@@ -77,6 +77,7 @@ public final class AppEnvironment {
             Log.navigation.info("Notification tap for unknown session \(sessionID.rawValue)")
             return
         }
-        router.open(session: session)
+        let project = await sessionIndex.project(for: session.projectID)
+        router.open(session: session, in: project)
     }
 }

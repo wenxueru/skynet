@@ -14,6 +14,7 @@ final class AppModel {
     var mobileActiveSessionID: SkynetCore.SessionID?
     var scheduledDispatchingSessionID: SkynetCore.SessionID?
     var changingSessionID: SkynetCore.SessionID?
+    var olderCursor: Int64?
     var mobilePermission: (request: PermissionRequest, token: UUID, owner: SkynetCore.SessionID)?
     var isRunning = false
     var sendEffects = 0
@@ -30,6 +31,9 @@ final class AppModel {
         sessions.filter { $0.projectID == project.id }
     }
     func isSessionChanging(_ id: SkynetCore.SessionID) -> Bool { changingSessionID == id }
+    func isSessionRunning(_ record: SkynetCore.SessionRecord) -> Bool {
+        record.id == mobileActiveSessionID || record.id == scheduledDispatchingSessionID || record.status == .running
+    }
     func mobileBackendID(for project: SkynetCore.Project) -> BackendID { BackendID("synthetic-backend") }
     func executionBackend(for record: SkynetCore.SessionRecord) -> any ExecutionBackend {
         fatalError("Fixture must never execute a native provider operation.")
@@ -38,7 +42,9 @@ final class AppModel {
         sessions.removeAll { $0.id == record.id }
         sessions.append(record)
     }
-    func mobileMessages(for id: SkynetCore.SessionID) async throws -> [Message] { [] }
+    func mobileMessages(for id: SkynetCore.SessionID) async throws -> (messages: [Message], olderCursor: Int64?) {
+        ([], olderCursor)
+    }
     func imageData(for image: SkynetCore.ImageAttachment) -> Data? { nil }
     func deleteSessions(_ ids: Set<SkynetCore.SessionID>) async -> Set<SkynetCore.SessionID> {
         sessions.removeAll { ids.contains($0.id) }
@@ -283,6 +289,15 @@ enum MobileHostRegression {
         model.providers = [codex]
         model.scheduledDispatchingSessionID = sharedSession.id
         model.mobileActiveSessionID = created?.id
+        model.olderCursor = 1024
+        guard case .snapshot(let scheduled) = try await rpc(offer, secret: accessToken,
+            .snapshot(.init(sharedSession.id.description))) else {
+            throw FixtureFailure.failed("Missing scheduled session snapshot.")
+        }
+        try require(scheduled.session.state == .running, "A foreground turn cannot hide a scheduled turn on mobile")
+        try require(scheduled.items.first?.id.rawValue == "mobile-history-limit",
+                    "A paginated disk read must disclose omitted history even below the frame limit")
+        model.olderCursor = nil
         var scheduledConfiguration = SkynetMobile.AgentConfiguration.standard
         scheduledConfiguration.permissions = .askForEverything
         try await rejected("Scheduled target cannot be configured when a different ordinary owner is active") {
@@ -334,6 +349,11 @@ enum MobileHostRegression {
         }
         try require(model.sendEffects == 0, "Rejected send does not consume the dispatch ID")
         model.changingSessionID = nil
+        model.providers = []
+        try await rejected("A missing provider does not consume the dispatch ID") {
+            try await rpc(offer, secret: accessToken, .send(.init(sharedSession.id.description), prompt))
+        }
+        model.providers = [codex]
         try await phone.sendPrompt(prompt, to: .init(sharedSession.id.description))
         try await phone.sendPrompt(prompt, to: .init(sharedSession.id.description))
         try require(model.sendEffects == 1, "Accepted dispatch retry executes exactly once, even while busy")

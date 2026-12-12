@@ -94,8 +94,10 @@ private struct AgentSettingsView: View {
     var body: some View {
         SettingsForm(title: "Agents") {
             Section("Built in") {
-                providerRow(name: "Codex", executable: "codex")
-                providerRow(name: "Claude Code", executable: "claude")
+                ForEach(model.providers.filter(isBuiltIn), id: \.id) { provider in
+                    providerRow(name: provider.displayName,
+                                executable: provider.resolvedExecutableName ?? "Provider default")
+                }
             }
             Section("Compatible agents") {
                 ForEach(customProviders, id: \.id) { provider in
@@ -127,8 +129,12 @@ private struct AgentSettingsView: View {
         }
     }
 
+    private func isBuiltIn(_ provider: AgentProviderDescriptor) -> Bool {
+        AgentProviderDescriptor.builtIns.contains { $0.id == provider.id }
+    }
+
     private var customProviders: [AgentProviderDescriptor] {
-        model.providers.filter { $0.id != .codex && $0.id != .claudeCode }
+        model.providers.filter { !isBuiltIn($0) }
     }
 
     private func providerRow(name: String, executable: String) -> some View {
@@ -221,7 +227,12 @@ private struct UsageSettingsView: View {
     @State private var range: SessionUsageRange = .sevenDays
     @State private var summary: SessionUsageSummary?
     @State private var loadError: String?
-    @State private var selectedContextWindow: Int?
+    @State private var availableModels: [ModelDescriptor] = []
+
+    private var selectedContextWindow: Int? {
+        guard let id = model.selectedSession?.modelID else { return nil }
+        return availableModels.first { $0.id == id }?.contextWindowTokens
+    }
 
     private var latestPromptTokens: Int? {
         guard let usage = model.messages.last(where: {
@@ -299,16 +310,15 @@ private struct UsageSettingsView: View {
                 loadError = error.localizedDescription
             }
         }
-        .task(id: model.selectedSessionID) {
-            selectedContextWindow = nil
-            guard let session = model.selectedSession,
-                  let modelID = session.modelID else { return }
+        .task(id: model.selectedSession?.modelID == nil ? nil : ProviderModelDiscovery.Context(model: model)) {
+            availableModels = []
+            guard let session = model.selectedSession, session.modelID != nil else { return }
             let provider = model.selectedProvider
             let catalog = await ProviderModelDiscovery.models(
                 for: provider, backend: model.executionBackend(for: session),
                 workingDirectory: session.workingDirectory)
             guard !Task.isCancelled else { return }
-            selectedContextWindow = catalog.models.first { $0.id == modelID }?.contextWindowTokens
+            availableModels = catalog.models
         }
     }
 

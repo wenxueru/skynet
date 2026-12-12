@@ -314,7 +314,7 @@ private final class TerminalController: NSObject, ObservableObject, WKScriptMess
     private var webView: WKWebView?
     private var masterFD: Int32 = -1
     private var childPID: pid_t = -1
-    private var readSource: DispatchSourceRead?
+    private var terminalIO: DispatchIO?
     private var workingDirectory: String?
     private var sshHost: String?
     private var launchCommand: String?
@@ -415,6 +415,7 @@ private final class TerminalController: NSObject, ObservableObject, WKScriptMess
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        stop()
         errorMessage = "Terminal web process terminated. Close and reopen the terminal to retry."
     }
 
@@ -422,7 +423,8 @@ private final class TerminalController: NSObject, ObservableObject, WKScriptMess
         _ userContentController: WKUserContentController,
         didReceive message: WKScriptMessage
     ) {
-        guard let body = message.body as? [String: Any],
+        guard let webView, message.webView === webView,
+              let body = message.body as? [String: Any],
               let type = body["type"] as? String else { return }
         let input = body["data"] as? String
         let columns = body["cols"] as? Int
@@ -459,6 +461,18 @@ private final class TerminalController: NSObject, ObservableObject, WKScriptMess
         }
         defer { close(slave) }
 
+        // DispatchIO owns its descriptor until cleanup. Keep the original
+        // master for synchronous terminal resizing and foreground-group queries.
+        let ioFD = fcntl(master, F_DUPFD_CLOEXEC, 3)
+        guard ioFD >= 0 else {
+            close(master)
+            errorMessage = "Could not open the terminal I/O channel."
+            return
+        }
+        let channel = DispatchIO(type: .stream, fileDescriptor: ioFD, queue: .main) { _ in
+            close(ioFD)
+        }
+
         var actions: posix_spawn_file_actions_t?
         var attributes: posix_spawnattr_t?
         posix_spawn_file_actions_init(&actions)
@@ -489,7 +503,7 @@ private final class TerminalController: NSObject, ObservableObject, WKScriptMess
                 return
             }
         }
-        guard posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID)) == 0 else {
+        guard posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT)) == 0 else {
             close(master)
             errorMessage = "Could not configure terminal session."
             return
@@ -538,19 +552,14 @@ private final class TerminalController: NSObject, ObservableObject, WKScriptMess
         }
         masterFD = master
         childPID = pid
-        let source = DispatchSource.makeReadSource(fileDescriptor: master, queue: .global(qos: .userInitiated))
-        source.setEventHandler { [weak self] in
-            var buffer = [UInt8](repeating: 0, count: 8192)
-            let count = read(master, &buffer, buffer.count)
-            guard count > 0 else {
-                Task { @MainActor [weak self] in self?.stop() }
-                return
-            }
-            let output = Data(buffer.prefix(count))
-            Task { @MainActor [weak self] in self?.append(output) }
+        terminalIO = channel
+        channel.setLimit(lowWater: 1)
+        channel.setLimit(highWater: 8192)
+        channel.read(offset: 0, length: .max, queue: .main) { [weak self, weak channel] done, data, _ in
+            guard let self, let channel, self.terminalIO === channel else { return }
+            if let data, !data.isEmpty { self.append(Data(data)) }
+            if done { self.stop() }
         }
-        source.resume()
-        readSource = source
         if let launchCommand { send(launchCommand + "\r") }
     }
 
@@ -559,17 +568,11 @@ private final class TerminalController: NSObject, ObservableObject, WKScriptMess
     }
 
     private func send(_ input: String) {
-        guard masterFD >= 0 else { return }
-        let bytes = Array(input.utf8)
-        bytes.withUnsafeBytes { raw in
-            guard let base = raw.baseAddress else { return }
-            var offset = 0
-            while offset < bytes.count {
-                let count = write(masterFD, base.advanced(by: offset), bytes.count - offset)
-                guard count > 0 else { break }
-                offset += count
-            }
-        }
+        guard let channel = terminalIO else { return }
+        // Ordered stream writes can wait for a busy foreground job without
+        // blocking the main actor or preventing the user from closing the sheet.
+        let data = Array(input.utf8).withUnsafeBytes { DispatchData(bytes: $0) }
+        channel.write(offset: 0, data: data, queue: .main) { _, _, _ in }
     }
 
     private func resize(columns: Int, rows: Int) {
@@ -583,8 +586,8 @@ private final class TerminalController: NSObject, ObservableObject, WKScriptMess
     }
 
     func stop() {
-        readSource?.cancel()
-        readSource = nil
+        terminalIO?.close(flags: .stop)
+        terminalIO = nil
         // The interactive shell can put its foreground CLI in a separate job
         // group. Signal that group before closing the PTY, not just the shell.
         if masterFD >= 0, childPID > 0 {
@@ -602,7 +605,7 @@ private final class TerminalController: NSObject, ObservableObject, WKScriptMess
             _ = kill(pid, SIGHUP)
             DispatchQueue.global(qos: .utility).async {
                 var status: Int32 = 0
-                _ = waitpid(pid, &status, 0)
+                while waitpid(pid, &status, 0) == -1 && errno == EINTR {}
             }
             childPID = -1
         }

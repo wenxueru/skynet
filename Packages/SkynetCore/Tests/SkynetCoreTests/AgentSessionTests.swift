@@ -466,6 +466,8 @@ struct AgentSessionTests {
                 process.emitStdout(#"{"id":1,"result":{"thread":{"id":"thread-tools"}}}"#)
             } else if methods.contains("turn/start") {
                 process.emitStdout(#"{"id":2,"result":{"turn":{"id":"turn-tools"}}}"#)
+                process.emitStdout(#"{"method":"item/completed","params":{"threadId":"other","item":{"type":"agentMessage","text":"unrelated"}}}"#)
+                process.emitStdout(#"{"method":"turn/completed","params":{"threadId":"thread-tools","turn":{"id":"previous","status":"failed"}}}"#)
                 process.emitStdout(#"{"method":"item/started","params":{"item":{"id":"cmd-error","type":"commandExecution","command":"false"}}}"#)
                 process.emitStdout(#"{"method":"item/completed","params":{"item":{"id":"cmd-error","type":"commandExecution","status":"failed","aggregatedOutput":"failed command"}}}"#)
                 process.emitStdout(#"{"method":"turn/completed","params":{"turn":{"status":"completed"}}}"#)
@@ -603,7 +605,7 @@ struct AgentSessionTests {
     func claudeErrorResultPreservesFailureAndAllowsNextTurn(exitCode: Int32) async throws {
         let errorFrame = #"{"type":"result","subtype":"success","is_error":true,"result":"API Error: QA fixture unavailable"}"#
         let backend = ScriptedExecutionBackend(scripts: [
-            .init(exitCode: exitCode, stdoutLines: [errorFrame]),
+            .init(exitCode: exitCode, stdoutLines: [errorFrame, ClaudeFrames.resultSuccess]),
             .init(stdoutLines: [ClaudeFrames.resultSuccess]),
         ])
         let notifier = RecordingNotifier()
@@ -648,6 +650,17 @@ struct AgentSessionTests {
         #expect(try store.loadMessages(for: sessionID).count == 1)
         // Default routing notifies on failure.
         #expect(notifier.triggers == [.turnFailed])
+    }
+
+    @Test func quotingCodexWriterConflictDoesNotResubmitThePrompt() async throws {
+        let backend = ScriptedExecutionBackend(scripts: [.init(stdoutLines: [
+            #"{"type":"item.completed","item":{"id":"reply","type":"agent_message","text":"The thread is locked."}}"#,
+            #"{"type":"turn.completed"}"#,
+        ])])
+        let session = try makeSession(provider: .codex, backend: backend)
+        let events = try await collectEvents(try await session.send("Explain this message"))
+        #expect(backend.launchedRequests.count == 1)
+        #expect(events.compactMap(\.message).last?.plainText == "The thread is locked.")
     }
 
     @Test func codexActiveWriterConflictWaitsAndRetriesSameSession() async throws {
@@ -839,6 +852,10 @@ struct AgentSessionTests {
         let summary = events.compactMap(\.turnCompleted).first
         #expect(summary?.stopReason == .completed)
         #expect(summary?.finalText == "Here is the answer")
+
+        let next = try await collectEvents(try await session.send("second, empty reply"))
+        let empty = try #require(next.compactMap(\.turnCompleted).first)
+        #expect(empty.finalText == nil)
     }
 
     @Test func backendLaunchFailureFailsTheTurn() async throws {

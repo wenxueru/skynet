@@ -593,7 +593,7 @@ public enum SessionHistoryDiscovery {
         try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
     }
 
-    private static func date(_ value: String?) -> Date? {
+    static func date(_ value: String?) -> Date? {
         guard let value else { return nil }
         return fractionalDateFormatter.date(from: value) ?? dateFormatter.date(from: value)
     }

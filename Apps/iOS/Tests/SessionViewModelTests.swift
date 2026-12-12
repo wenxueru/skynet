@@ -223,14 +223,48 @@ final class SessionViewModelTests: XCTestCase {
         XCTAssertTrue(relay.sentPrompts.isEmpty)
     }
 
-    func testFailedSendQueuesForRetry() async {
+    func testUnconfirmedSendNeedsExplicitRetryEvenAfterAnotherTurn() async throws {
         await startAndWaitForSnapshot()
         relay.promptError = SkynetError.connectionLost("offline")
-
-        await model.send(PromptPayload(text: "will fail"))
-
+        let original = PromptPayload(text: "will fail")
+        await model.send(original)
+        let held = try XCTUnwrap(model.queuedPrompts.first)
         XCTAssertNotNil(model.errorBanner)
-        XCTAssertEqual(model.queuedPrompts.first?.reason, .offline)
+        XCTAssertEqual(held.reason, .offline)
+
+        relay.promptError = nil
+        let other = PromptPayload(text: "another task")
+        await model.send(other)
+        relay.emit(.turnStateChanged(.idle), to: session.id)
+        await TestSupport.waitUntil { self.model.currentTurnState == .idle }
+        XCTAssertTrue(model.queueRequiresReview)
+        XCTAssertTrue(model.isUnconfirmed(held))
+        XCTAssertEqual(relay.sentPrompts.map(\.payload.dispatchID), [other.dispatchID])
+
+        model.composerDidRequestSendQueuedPrompt(id: held.id)
+        await TestSupport.waitUntil { !self.model.queueRequiresReview }
+        XCTAssertEqual(relay.sentPrompts.map(\.payload.dispatchID), [other.dispatchID, original.dispatchID])
+        XCTAssertTrue(model.queue.isEmpty)
+    }
+
+    func testFailedAutomaticDispatchShowsErrorUntilRemovedAndResumesQueue() async throws {
+        await startAndWaitForSnapshot()
+        relay.promptError = SkynetError.connectionLost("lost reply")
+        relay.emit(.turnStateChanged(.running), to: session.id)
+        await TestSupport.waitUntil { self.model.currentTurnState == .running }
+        model.composerDidRequestQueue(PromptPayload(text: "first"))
+        model.composerDidRequestQueue(PromptPayload(text: "second"))
+        relay.emit(.turnStateChanged(.idle), to: session.id)
+        await TestSupport.waitUntil { self.model.queueRequiresReview }
+        let held = try XCTUnwrap(model.queuedPrompts.first)
+        XCTAssertNotNil(model.errorBanner)
+        XCTAssertTrue(model.isUnconfirmed(held))
+
+        relay.promptError = nil
+        model.composerDidRequestRemoveQueuedPrompt(id: held.id)
+        await TestSupport.waitUntil { self.model.queue.isEmpty }
+        XCTAssertEqual(relay.sentPrompts.map(\.payload.text), ["second"])
+        XCTAssertNil(model.errorBanner)
     }
 
     func testQueueFlushesWhenTurnGoesIdle() async {
@@ -271,11 +305,11 @@ final class SessionViewModelTests: XCTestCase {
         XCTAssertEqual(model.queuedPromptCount, 2)
 
         // Explicit queue actions must not send into an occupied turn.
-        let second = model.queuedPrompts[1]
-        model.composerDidRequestSendQueuedPrompt(id: second.id)
-        _ = await TestSupport.waitUntil { self.model.queuedPromptCount == 2 }
+        let queuedIDs = model.queuedPrompts.map(\.id)
+        model.composerDidRequestSendQueuedPrompt(id: queuedIDs[0])
+        await TestSupport.drainMainActor()
         XCTAssertTrue(relay.sentPrompts.isEmpty)
-        XCTAssertEqual(model.queuedPromptCount, 2)
+        XCTAssertEqual(model.queuedPrompts.map(\.id), queuedIDs)
     }
 
     // MARK: - Session controls

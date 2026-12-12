@@ -12,7 +12,10 @@ enum ComposerCatalogRegression {
             .appendingPathComponent("qa-composer-catalog-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
+        let header = "---\nname: long\ndescription: 示例\n---\n"
+        let longBody = String(repeating: "a", count: 32_767 - header.utf8.count) + "文"
         let cases: [(String, String, String, String)] = [
+            ("split-utf8", header + longBody, "long", "示例"),
             ("plain", "---\nname: sample\ndescription: One line description\n---\n# Body", "sample", "One line description"),
             ("quoted", "---\nname: 'quoted'\ndescription: \"Punctuation: preserved!\"\n---", "quoted", "Punctuation: preserved!"),
             ("folded", "---\nname: sample\ndescription: >\n  First line\n  second line.\n---\n# Body", "sample", "First line second line."),
